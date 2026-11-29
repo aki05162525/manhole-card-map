@@ -128,7 +128,6 @@ export function useDetailSheet(
     // No transitionend is emitted when a drag lands exactly on its target.
     motionTimer.current = window.setTimeout(finishMotion, 360);
   }, [finishMotion]);
-  useEffect(() => () => window.clearTimeout(motionTimer.current), []);
   useEffect(() => {
     const root = explorerRef.current;
     if (!root) return;
@@ -145,11 +144,19 @@ export function useDetailSheet(
       entries.replace({ ...historyFields(entries.state()), sheet: undefined });
   }, []);
   const closing = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      window.clearTimeout(motionTimer.current);
+      window.clearTimeout(closing.current);
+    },
+    [],
+  );
   const returnFocus = useRef<HTMLElement | null>(null);
   const mapClickStart = useRef<number | null>(null);
   /** Takes what a motion or a drag left on the panel, and what waited on it. */
   const releasePanel = useCallback(() => {
     window.clearTimeout(closing.current);
+    closing.current = undefined;
     window.clearTimeout(motionTimer.current);
     detailRef.current?.style.removeProperty("transform");
     detailRef.current?.style.removeProperty("transition");
@@ -220,19 +227,39 @@ export function useDetailSheet(
     },
     [show, selectCard, releaseCard],
   );
-  // Another card, or other cards, start with the summary: the state as
-  // they are first drawn, and the panel before the layout effects below
-  // read it.
-  const [shown, setShown] = useState({ cardId, cards: detail.cards });
-  if (shown.cardId !== cardId || shown.cards !== detail.cards) {
-    setShown({ cardId, cards: detail.cards });
+  // Another card, other cards, or the chosen cards' detail come at last,
+  // start with the summary: the state as they are first drawn, and the
+  // panel before the layout effects below read it. More data around the
+  // same cards (every pin, another prefecture's places) keeps the sheet.
+  const group = selection?.ids.join() ?? "";
+  const arrived = !!selection?.ids.some((id) => detail.cards.has(id));
+  const [shown, setShown] = useState({
+    cardId,
+    group,
+    arrived,
+    sameSelection: false,
+  });
+  const sameSelection = shown.cardId === cardId && shown.group === group;
+  if (!sameSelection || (arrived && !shown.arrived)) {
+    setShown({ cardId, group, arrived, sameSelection });
     setOpening(true);
     setSheetState("summary");
     setLayoutFull(false);
   }
-  useLayoutEffect(releasePanel, [releasePanel, cardId, detail.cards]);
+  useLayoutEffect(() => {
+    if (shown.sameSelection) {
+      // First detail for the same selection: let an in-progress close finish,
+      // and step back out of a full-view history entry made while loading.
+      if (closing.current !== undefined || pending.current.close) return;
+      releasePanel();
+      if (sheetInHistory() === "full") leaveFull();
+      return;
+    }
+    releasePanel();
+  }, [leaveFull, releasePanel, shown]);
   const bodyKey = useMemo(() => ({ selection, shown }), [selection, shown]);
   const close = useCallback(() => {
+    closing.current = undefined;
     clearSelection();
     if (searchDetail) dismissCard();
     else if (cardId || issues.length) closeCard();
@@ -400,6 +427,8 @@ export function useDetailSheet(
         ? `transform ${SHEET_OPEN_MS}ms ${SHEET_OPEN_CURVE}`
         : "transform var(--sheet-close) var(--sheet-close-easing)";
       panel.style.transform = "translateY(100%)";
+      // Closed again before the motion ends: one close, not two.
+      window.clearTimeout(closing.current);
       closing.current = window.setTimeout(
         close,
         fromDrag ? SHEET_OPEN_MS : SHEET_CLOSE_MS,

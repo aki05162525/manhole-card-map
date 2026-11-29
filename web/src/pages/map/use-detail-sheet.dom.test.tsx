@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useRef } from "react";
+import type { Card } from "../../domain/types";
 import { useDetailSheet } from "./use-detail-sheet";
 import type { useSheetDrag } from "./use-sheet-drag";
 
@@ -48,7 +49,11 @@ function Sheet({ of = detail }: { of?: typeof detail }) {
         data-full={sheet.layoutFull}
         data-opening={sheet.opening}
       >
-        <button type="button" className="detail-close">
+        <button
+          type="button"
+          className="detail-close"
+          onClick={() => sheet.closeSheet()}
+        >
           閉じる
         </button>
         <div className="detail-body">
@@ -82,6 +87,9 @@ function Sheet({ of = detail }: { of?: typeof detail }) {
       <button type="button" onClick={sheet.finishMotion}>
         動作完了
       </button>
+      <button type="button" onClick={() => sheet.show(["next"], "next")}>
+        別のカード
+      </button>
     </main>
   );
 }
@@ -100,6 +108,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(915);
 });
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -170,11 +179,83 @@ it("starts another card with the summary, free of what a drag left on the panel"
   expect(panel.hasAttribute("data-sheet-stop")).toBe(false);
   expect(panel.hasAttribute("data-sheet-moving")).toBe(false);
   expect(panel.style.transform).toBe("");
-
-  // The cards themselves replaced, as when the data arrives.
+});
+const card = (id: string): Card => ({
+  id,
+  pref: "東京都",
+  city: "千代田区",
+  series: "",
+  issued: "",
+  acquired: "",
+  status: "active",
+  lid: { status: "unconfirmed" },
+  placeText: null,
+  hours: null,
+  links: null,
+});
+it("starts the summary when the chosen card's detail first arrives", () => {
+  const { getByTestId, getByText, rerender } = render(<Sheet />);
+  const panel = getByTestId("panel");
+  // Folded while its detail is still on the way.
   fireEvent.click(getByText("たたむ"));
-  rerender(<Sheet of={{ ...detail, cardId: "other", cards: new Map() }} />);
+  expect(panel.dataset.state).toBe("collapsed");
+  rerender(
+    <Sheet of={{ ...detail, cards: new Map([["card", card("card")]]) }} />,
+  );
   expect(panel.dataset.state).toBe("summary");
+  expect(panel.dataset.opening).toBe("true");
+});
+it("keeps the full sheet, and its history entry, as more of the data around the card arrives", async () => {
+  const arrived = { ...detail, cards: new Map([["card", card("card")]]) };
+  const { getByTestId, getByText, rerender } = render(<Sheet of={arrived} />);
+  const panel = getByTestId("panel");
+  fireEvent.click(getByText("詳しく"));
+  fireEvent.click(getByText("動作完了"));
+  expect(history.state).toMatchObject({ sheet: "full" });
+  const bodyKey = drag.options!.bodyKey;
+  // Every pin, or another prefecture's places, read behind the full view:
+  // the same card in new cards.
+  rerender(
+    <Sheet
+      of={{
+        ...arrived,
+        cards: new Map([
+          ["card", card("card")],
+          ["next", card("next")],
+        ]),
+      }}
+    />,
+  );
+  expect(panel.dataset.state).toBe("full");
+  expect(panel.dataset.full).toBe("true");
+  expect(drag.options!.bodyKey).toBe(bodyKey);
+  // Back leaves the full view the history entry says is shown.
+  act(() => history.back());
+  await waitFor(() => expect(panel.dataset.state).toBe("summary"));
+  expect(history.state).toEqual({ card: "card" });
+});
+it("lets an earlier close's timer go when the sheet is closed twice and another card is opened", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const clearSelection = vi.fn();
+  const { getByText } = render(<Sheet of={{ ...detail, clearSelection }} />);
+  fireEvent.click(getByText("閉じる"));
+  fireEvent.click(getByText("閉じる"));
+  fireEvent.click(getByText("別のカード"));
+  act(() => {
+    vi.runAllTimers();
+  });
+  expect(clearSelection).not.toHaveBeenCalled();
+});
+it("lets the closing timer go when the sheet is unmounted", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const clearSelection = vi.fn();
+  const { getByText, unmount } = render(
+    <Sheet of={{ ...detail, clearSelection }} />,
+  );
+  fireEvent.click(getByText("閉じる"));
+  unmount();
+  vi.runAllTimers();
+  expect(clearSelection).not.toHaveBeenCalled();
 });
 it("focuses the record heading after opening the full sheet from the stamp", () => {
   const { getByText } = render(<Sheet />);
