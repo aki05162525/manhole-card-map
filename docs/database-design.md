@@ -157,6 +157,10 @@ SQLite を直接開くときは、接続ごとに `PRAGMA foreign_keys = ON` を
 | `identityReview` | データセットの施設と配布窓口の照合、移転の有無、点の精度の限界 |
 | `supportingEvidence` | 位置を取り出すのに使った補助の資料（公式地図のリンク先、地図の実装など）の URL・sha256・取得時刻・役割 |
 | `positionValidation`・`usageTerms`・`coordinateSource` | 利用者が指定した点の、位置の検証・利用条件・座標の出どころ |
+| `independentReview` | 別の担当による独立した判読。判定・候補点・採用点との距離・根拠（文字列だけの行もある） |
+| `adjudication` | 調査候補と独立候補が食い違ったときに、どちらをどう採ったか |
+| `researchComparison` | 最初の調査の結論・座標と、照合し直して決めた結論 |
+| `uncertainty` | 採用した点に残る不確かさ（窓口の位置を測っていない、など） |
 
 ### 差分の検査
 
