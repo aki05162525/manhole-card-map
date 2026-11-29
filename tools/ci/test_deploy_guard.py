@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from textwrap import dedent
 import unittest
 
-from test_workflow_checkout import job, job_steps
+from test_workflow_checkout import ROOT, job, job_steps
 
 MAIN = 'a' * 40
 OLD = 'b' * 40
@@ -16,10 +16,13 @@ def step(job_text, name):
     """The step whose name is `name`, with its run script dedented."""
     for text in job_steps(job_text):
         if re.match(rf'name: {re.escape(name)}$', text, re.M):
-            run = re.search(r'^ {8}run: \|\n((?:^ {10}[^\n]*\n|^\n)*)', text, re.M)
-            if run is None:
-                raise AssertionError(f'{name} has no run block')
-            return text, dedent(run[1])
+            block = re.search(r'^ {8}run: \|\n((?:^ {10}[^\n]*\n|^\n)*)', text, re.M)
+            if block is not None:
+                return text, dedent(block[1])
+            inline = re.search(r'^ {8}run: (.+)$', text, re.M)
+            if inline is not None:
+                return text, inline[1] + '\n'
+            raise AssertionError(f'{name} has no run block')
     raise AssertionError(f'Missing step: {name}')
 
 
@@ -131,6 +134,16 @@ class DeployGuardTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         run, _, _ = self.guard(script, 'workflow_dispatch', '', REQUIRE_CURRENT='true')
         self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_concurrency_queues_runs_instead_of_replacing_waiting_main(self):
+        # Without queue: max, a re-run of an old CI replaces a pending deploy of the current main.
+        workflow = (ROOT / '.github/workflows/deploy.yml').read_text(encoding='utf-8')
+        match = re.search(r'^concurrency:\n((?:^  [^\n]*\n)*)', workflow, re.M)
+        self.assertIsNotNone(match, 'Missing concurrency block')
+        block = match[1]
+        self.assertIn('  group: cloudflare-production\n', block)
+        self.assertIn('  queue: max\n', block)
+        self.assertNotIn('cancel-in-progress: true', block)
 
 
 class DeployCommandFailureTest(unittest.TestCase):

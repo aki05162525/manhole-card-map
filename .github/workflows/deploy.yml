@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: cloudflare-production
-  cancel-in-progress: false
+  queue: max
 jobs:
   # A re-run of an old CI would otherwise take production back to its commit.
   # The newer main's own CI run deploys it instead.
