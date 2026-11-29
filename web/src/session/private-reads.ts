@@ -34,7 +34,9 @@ type Entry = {
   ahead?: boolean;
   pending?: Promise<unknown>;
   // Writes that changed the kept read (`amend`, `outdate`): a read begun
-  // before one may not show it, and is not kept over it.
+  // before one may not show it, and is not kept over it, nor joined by a
+  // screen entered after it (`pending` is dropped): that screen's own count
+  // of writes starts again, and would take its answer as new.
   writes?: number;
 };
 const entries = new Map<string, Entry>();
@@ -193,6 +195,8 @@ function written(
   const found = entry(path);
   if (found?.mark !== owner.mark) return true;
   found.writes = (found.writes ?? 0) + 1;
+  // Still answered to the screen that began it, which knows of the write.
+  delete found.pending;
   change(found);
   return true;
 }

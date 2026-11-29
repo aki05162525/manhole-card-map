@@ -10,6 +10,8 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FriendsPage } from "./friends-page";
 import { forgetSignedIn } from "../../session/signed-in";
+import { readAhead } from "../../session/private-reads";
+import { friendsRead } from "../../contract/private-api";
 import { StrictMode } from "react";
 import { InvitePage, captureInvite } from "./invite-page";
 
@@ -1140,4 +1142,76 @@ it("keeps the new invitation link when a read begun before it answers late", asy
   render(<FriendsPage />);
   fireEvent.click(screen.getByRole("button", { name: "招待リンクをコピー" }));
   expect(writeText).toHaveBeenLastCalledWith(replaced);
+});
+// The screen entered again joins no read begun before a change made on the
+// screen left: its writes are not the new screen's to know, so that read's
+// answer is the one from before the change.
+it("copies the new invitation link on entering again after it was made, the read from before still on its way", async () => {
+  document.cookie = "signed_in=1; Path=/";
+  const replaced = inviteUrl.replace(token, "B".repeat(22));
+  replies["POST /api/invite"] = { body: { url: replaced } };
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  const first = render(<FriendsPage />);
+  await screen.findByText("はな");
+  first.unmount();
+  const answer = holdNext({ body: page });
+  page = { ...page, invite: { url: replaced } };
+  const second = render(<FriendsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "リンクを作り直す" }));
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "作り直す" }));
+  await waitFor(() => expect(dialog.open).toBe(false));
+  second.unmount();
+  readAhead(friendsRead);
+  render(<FriendsPage />);
+  await answer();
+  fireEvent.click(screen.getByRole("button", { name: "招待リンクをコピー" }));
+  expect(writeText).toHaveBeenLastCalledWith(replaced);
+});
+it("does not draw an accepted request on entering again, the read from before still on its way", async () => {
+  document.cookie = "signed_in=1; Path=/";
+  const first = render(<FriendsPage />);
+  await screen.findByText("たろう");
+  first.unmount();
+  const answer = holdNext({ body: page });
+  page = {
+    ...page,
+    friends: [
+      ...page.friends,
+      { userId: "r1", displayName: "たろう", count: 0, since: 0 },
+    ],
+    requests: [],
+  };
+  const second = render(<FriendsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "承認" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "承認" })).toBeNull(),
+  );
+  second.unmount();
+  render(<FriendsPage />);
+  await answer();
+  await screen.findByText("たろう");
+  expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
+});
+// A change refused leaves the lists as they were: the read on its way is
+// still theirs to join.
+it("draws the request still there on entering again after its acceptance failed", async () => {
+  document.cookie = "signed_in=1; Path=/";
+  const first = render(<FriendsPage />);
+  await screen.findByText("たろう");
+  first.unmount();
+  const answer = holdNext({ body: page });
+  replies["POST /api/friend-requests/r1/accept"] = { status: 500 };
+  const second = render(<FriendsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "承認" }));
+  await screen.findByRole("alert");
+  second.unmount();
+  render(<FriendsPage />);
+  await answer();
+  expect(sent("GET /api/friends")).toHaveLength(2);
+  expect(await screen.findByRole("button", { name: "承認" })).toBeTruthy();
 });
