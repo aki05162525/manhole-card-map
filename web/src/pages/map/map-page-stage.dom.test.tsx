@@ -324,6 +324,28 @@ it("hands the chosen facility and its detail to the map, at the drawing's own vi
   expect(location.search).toBe(`?card=${E}`);
 });
 
+it("keeps the full detail chosen on the drawing when every pin arrives behind it, until Back", async () => {
+  await openTokyo();
+  press("p5");
+  await send(TOKYO);
+  await screen.findByRole("heading", { name: "八王子市", level: 2 });
+  fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
+  expect(history.state).toMatchObject({ sheet: "full" });
+  expect(screen.getByRole("button", { name: "詳細を要約に戻す" })).toBeTruthy();
+  // The map that moves is asked for, and every pin read, behind the full view.
+  fireEvent.wheel(drawing());
+  await waitFor(() => expect(stage.current?.start).toBe(true));
+  await send(PINS);
+  await waitFor(() => expect(stage.current?.pinsLoaded).toBe(true));
+  expect(screen.getByRole("button", { name: "詳細を要約に戻す" })).toBeTruthy();
+  expect(history.state).toMatchObject({ sheet: "full" });
+  act(() => history.back());
+  expect(
+    await screen.findByRole("button", { name: "詳細を全画面で開く" }),
+  ).toBeTruthy();
+  expect(location.search).toBe(`?card=${E}`);
+});
+
 /** A finger on the drawing at (x, y), moved by (dx, dy), or only put down. */
 function touch(x: number, y: number) {
   const at = { pointerId: 1, pointerType: "touch", clientX: x, clientY: y };
