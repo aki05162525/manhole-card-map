@@ -51,13 +51,17 @@ const begins: [method: string, path: RegExp, always: boolean][] = [
   ["POST", /^\/api\/passkeys\/register\/verify$/, false],
 ];
 
-const MARK = "session_mark=";
-const markSet = (response: Response) =>
+const cookieValue = (response: Response, prefix: string) =>
   response.headers
     .getSetCookie()
-    .find((cookie) => cookie.startsWith(MARK))
+    .find((cookie) => cookie.startsWith(prefix))
     ?.split(";")[0]
-    .slice(MARK.length) || undefined;
+    .slice(prefix.length) || undefined;
+
+const SESSION = "__Host-session=";
+const MARK = "session_mark=";
+const sessionSet = (response: Response) => cookieValue(response, SESSION);
+const markSet = (response: Response) => cookieValue(response, MARK);
 
 const matches =
   (method: string, pathname: string) =>
@@ -87,7 +91,10 @@ export function checkedAnswers<Env>(
       if (found) expect(found[2](body), `${method} ${pathname}`).toBe(true);
       const begun = begins.find(matches(method, pathname));
       const mark = markSet(response);
-      if (begun && (begun[2] || mark !== undefined)) {
+      if (
+        begun &&
+        (begun[2] || sessionSet(response) !== undefined || mark !== undefined)
+      ) {
         const named =
           typeof body === "object" && body !== null
             ? Reflect.get(body, "sessionMark")

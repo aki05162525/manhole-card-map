@@ -59,6 +59,8 @@ test("holds only a recovery's passkey registration to naming its session", async
     await verdict(add, { ...profile, sessionMark: mark }, begins),
   ).toBeUndefined();
   expect(await verdict(add, profile, begins)).toBeDefined();
+  // A promotion rotating __Host-session cannot omit session_mark and sessionMark together.
+  expect(await verdict(add, profile, begins.slice(0, 2))).toBeDefined();
   // A signed-in user's added passkey begins no session.
   expect(await verdict(add, profile)).toBeUndefined();
 });
