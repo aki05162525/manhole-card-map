@@ -366,7 +366,7 @@ try {
         if (width > 1000) {
           const locate = await page.locator("#locate").boundingBox();
           const zoom = await page
-            .getByRole("button", { name: "Zoom in", exact: true })
+            .getByRole("button", { name: "拡大", exact: true })
             .boundingBox();
           assert.ok(
             Math.abs(locate.x + locate.width / 2 - zoom.x - zoom.width / 2) < 1,
