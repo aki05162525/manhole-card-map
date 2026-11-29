@@ -1,10 +1,13 @@
+from contextlib import redirect_stderr
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -33,9 +36,10 @@ def package(**changes):
 FAKE_GH = '''\
 #!{python}
 """Answer `gh pr view [selector] --json ...` from $FAKE_GH_PRS; log every call."""
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 with open(os.environ['FAKE_GH_LOG'], 'a') as log:
     log.write(json.dumps(sys.argv[1:]) + '\\n')
+time.sleep(float(os.environ.get('FAKE_GH_SLEEP', '0')))  # a slow network
 args = sys.argv[1:]
 if args[:2] != ['pr', 'view']:
     sys.exit('fake gh: unexpected call')
@@ -258,6 +262,48 @@ class MergeGuardTests(unittest.TestCase):
         self.assertEqual(r.check('--disable-auto', '5'), [])
         self.assertEqual(len(r.gh_calls()), calls)
         self.assertEqual(r.check('5', cwd=r.base), [])  # not a Git checkout
+
+    def test_a_pull_request_url_is_checked_against_origin_like_repo(self):
+        r = self.repos
+        r.open_pr(367, 'feature')
+        r.change_main('web/.oxlintrc.json', '{"rules": {"x": "error"}}\n')
+        # Another repository's pull request 367 is not origin's pull request 367.
+        other = 'https://github.com/someone/else/pull/367'
+        r.prs[other] = {'number': 367, 'headRefOid': '0' * 40, 'baseRefName': 'main'}
+        ours = f'https://github.com/{r.base.name}/origin/pull/367/files'
+        r.prs[ours] = r.prs['367']
+        r.prs_file.write_text(json.dumps(r.prs))
+        self.assertEqual(r.check(other, '--merge'), [])
+        self.assertEqual(r.gh_calls(), [])
+        (reason,) = r.check(ours, '--merge')
+        self.assertIn('web/.oxlintrc.json', reason)
+
+    def test_a_check_that_outlasts_the_deadline_refuses_the_merge(self):
+        r = self.repos
+        r.open_pr(367, 'feature')
+        r.env['FAKE_GH_SLEEP'] = '5'
+        with mock.patch.object(guard, 'BUDGET', 1, create=True):
+            start = time.monotonic()
+            (reason,) = r.check('367', '--merge')
+        self.assertLess(time.monotonic() - start, 4)
+        self.assertIn('確認ができない', reason)
+
+    def test_merges_in_one_command_share_the_hook_deadline(self):
+        # Each check alone fits the budget; the hook's timeout covers them all.
+        import command_guard
+        r = self.repos
+        r.open_pr(367, 'feature')
+        r.open_pr(368, 'other')
+        r.env['FAKE_GH_SLEEP'] = '1.5'
+        payload = {'tool_name': 'Bash', 'cwd': str(r.work),
+                   'tool_input': {'command': 'gh pr merge 367 && gh pr merge 368'}}
+        stderr = io.StringIO()
+        with mock.patch.object(command_guard.merge_guard, 'BUDGET', 2.5, create=True), \
+                mock.patch.dict(os.environ, r.env, clear=True), \
+                mock.patch.object(sys, 'stdin', io.StringIO(json.dumps(payload))), redirect_stderr(stderr):
+            code = command_guard.main()
+        self.assertEqual(code, 2, stderr.getvalue())
+        self.assertIn('確認ができない', stderr.getvalue())
 
     def test_claude_hook_runs_the_check_on_gh_pr_merge(self):
         r = self.repos

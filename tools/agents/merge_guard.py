@@ -9,7 +9,8 @@ The check asks GitHub for the PR's head and base (`gh pr view`), fetches them
 from origin, and diffs the lint setup between their merge base and the base
 branch. A PR that has merged the current base passes. When the PR or the
 fetch cannot be read, the merge is refused, since `gh pr merge` needs the same
-network and credentials; a hook that times out lets the call run.
+network and credentials. A hook killed by its timeout lets the call run, so the
+checks of one hook call share a deadline inside it and refuse when it passes.
 
 The lint setup is what the CI lint and typecheck jobs run: the scripts their
 steps call (`bun run <script>` in .github/workflows/ci.yml), the packages those
@@ -21,6 +22,7 @@ of those tools. Other dependencies (react, vitest) do not count.
 import json
 import re
 import subprocess
+import time
 
 # Config files of the tools the CI lint and typecheck jobs run.
 LINT_PATHS = ['web/.oxlintrc.json', 'web/.stylelintrc.json', 'web/.oxfmtrc.json', 'web/knip.json',
@@ -36,7 +38,11 @@ CONFIG_PACKAGE_KEYS = {'web/.oxlintrc.json': {'jsPlugins'},
                        'web/.stylelintrc.json': {'customSyntax', 'plugins', 'extends'}}
 CI_JOBS = re.compile(r"matrix\.task\s*==\s*'(?:lint|typecheck)'")
 IMPORT = re.compile(r'''(?:\bfrom|\bimport\s*\(?|\brequire\s*\()\s*["']([^"'.][^"']*)["']''')
-TIMEOUT = 8  # seconds per command; the hook itself has 30
+# Seconds every check of one hook call may take together; the hook itself is
+# killed at 30 (.claude/settings.json, .codex/hooks.json), which lets the call run.
+BUDGET = 25
+# `gh pr merge` accepts a pull request URL; it names the repository too.
+PR_URL = re.compile(r'https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+(?:[/?#]\S*)?')
 
 MERGE_VALUE_OPTIONS = {'-R', '--repo', '--match-head-commit', '-b', '--body', '-F', '--body-file',
                        '-t', '--subject', '-A', '--author-email'}
@@ -68,8 +74,21 @@ def parse_args(args):
     return selector, repo, options.get('--match-head-commit'), skip
 
 
+class DeadlineExceeded(Exception):
+    """The checks of this hook call did not finish before its deadline."""
+
+
+_deadline = None
+
+
 def run(command, cwd):
-    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT)
+    remaining = _deadline - time.monotonic() if _deadline is not None else BUDGET
+    if remaining <= 0:
+        raise DeadlineExceeded(f'{BUDGET} 秒以内に {" ".join(command[:3])} を始められない')
+    try:
+        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=remaining)
+    except subprocess.TimeoutExpired:
+        raise DeadlineExceeded(f'{BUDGET} 秒以内に {" ".join(command[:3])} が終わらない') from None
     if result.returncode:
         message = (result.stderr or result.stdout).strip().splitlines()
         raise RuntimeError(f'{" ".join(command[:3])}: {message[-1] if message else result.returncode}')
@@ -196,21 +215,37 @@ def lint_changes(repo, head, base):
     return [f for f in files if f] + package_changes(repo, fork, base)
 
 
-def check(args, cwd):
+def check(args, cwd, deadline=None):
     """Return the reasons `gh pr merge <args>` run in cwd must not run.
 
-    `--disable-auto` and `--help` do not merge. `--auto` is checked when it is
-    requested; the base may still change before GitHub merges.
+    deadline (time.monotonic()) is shared by every check of one hook call; by
+    default this check alone has BUDGET seconds. `--disable-auto` and `--help`
+    do not merge. `--auto` is checked when it is requested; the base may still
+    change before GitHub merges.
     """
+    global _deadline
+    _deadline = time.monotonic() + BUDGET if deadline is None else deadline
+    try:
+        return _check(args, cwd)
+    finally:
+        _deadline = None
+
+
+def _check(args, cwd):
     selector, repo_option, match_head, skip = parse_args(args)
     if skip:
         return []
     try:
         repo = run(['git', 'rev-parse', '--show-toplevel'], cwd)
         origin = run(['git', 'remote', 'get-url', 'origin'], repo)
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+    except (RuntimeError, OSError):
         return []  # Not this repository's checkout; its rules do not apply.
-    if repo_option and not same_repository(repo_option, origin):
+    except DeadlineExceeded as error:
+        return [UNREADABLE.format(error=error)]
+    # A URL names its repository, as `--repo` does; gh reads the URL's.
+    url = PR_URL.fullmatch(selector or '')
+    target = url.group(1) if url else repo_option
+    if target and not same_repository(target, origin):
         return []
     try:
         view = ['gh', 'pr', 'view', *([selector] if selector else []),
@@ -224,7 +259,7 @@ def check(args, cwd):
              f'+refs/heads/{base}:refs/remotes/origin/{base}', f'refs/pull/{number}/head'], repo)
         run(['git', 'cat-file', '-e', f'{head}^{{commit}}'], repo)
         changes = lint_changes(repo, head, f'refs/remotes/origin/{base}')
-    except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:
+    except (RuntimeError, OSError, DeadlineExceeded, ValueError, KeyError, TypeError) as error:
         return [UNREADABLE.format(error=error)]
     if not changes:
         return []

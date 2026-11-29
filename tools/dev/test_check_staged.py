@@ -121,6 +121,29 @@ class HookSelectionTests(unittest.TestCase):
                     ['bun', 'run', 'typecheck'], ['bun', 'run', 'lint:css'],
                 ])
 
+    def test_every_lint_plugin_and_referenced_tsconfig_fall_back_to_full_checks(self):
+        # .oxlintrc.json's jsPlugins judge every file, so changing, adding or
+        # deleting any plugin implementation relints everything; tsconfig.json
+        # references tsconfig.mapcn.json, whose change can break the build mode.
+        full = [['bun', 'run', 'lint'], ['bun', 'run', 'format:check'],
+                ['bun', 'run', 'typecheck'], ['bun', 'run', 'lint:css']]
+        plugins = json.loads((Path(__file__).resolve().parents[2] / 'web/.oxlintrc.json').read_text())['jsPlugins']
+        paths = ['web/' + p.removeprefix('./') for p in plugins]
+        paths += ['web/scripts/lint/oxlint-new-rule.mjs', 'web/scripts/lint/rules/nested.mjs', 'web/tsconfig.mapcn.json', 'web/tsconfig.node.json']
+        for path in paths:
+            for exists in (lambda _: True, lambda _: False):
+                with self.subTest(path=path, exists=exists(path)):
+                    self.assertEqual(hooks.frontend_commands([path], exists=exists), full)
+
+    def test_lint_plugin_tests_and_type_stubs_check_only_themselves(self):
+        self.assertEqual(hooks.frontend_commands(['web/scripts/lint/oxlint-layers.test.ts']), [
+            ['bun', 'x', '--no-install', 'oxlint', '--max-warnings=0', '--', 'scripts/lint/oxlint-layers.test.ts'],
+            ['bun', 'x', '--no-install', 'oxfmt', '--check', '--', 'scripts/lint/oxlint-layers.test.ts'],
+            ['bun', 'run', 'typecheck'],
+        ])
+        self.assertNotIn(['bun', 'run', 'lint'],
+                         hooks.frontend_commands(['web/scripts/lint/oxlint-layers.d.mts']))
+
     def test_go_uses_suite_to_cover_importers(self):
         self.assertEqual(hooks.go_commands(['internal/gkp/place.go']), [['go', 'test', './...']])
         self.assertEqual(hooks.go_commands(['web/src/a.ts']), [])
