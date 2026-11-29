@@ -456,21 +456,11 @@ func build(opts buildOptions) error {
 		return err
 	}
 
-	var updated []byte
-	if opts.updateCardIDs {
-		updated, err = json.MarshalIndent(registry, "", "  ")
-		if err != nil {
-			return err
-		}
-		updated = append(updated, '\n')
-		report.Inputs[opts.cardIDsPath] = hash(updated)
-	}
-	sort.Slice(d.Places, func(i, j int) bool { return d.Places[i].ID < d.Places[j].ID })
 	if err := validateOutputDirectories(opts.out, opts.internalOut); err != nil {
 		return err
 	}
 	outputDirs := []string{opts.out, opts.internalOut}
-	if updated != nil {
+	if opts.updateCardIDs {
 		outputDirs = append(outputDirs, filepath.Dir(opts.cardIDsPath))
 	}
 	release, err := prepareOutputDirs(outputDirs...)
@@ -478,6 +468,34 @@ func build(opts buildOptions) error {
 		return err
 	}
 	defer release()
+	var updated []byte
+	if opts.updateCardIDs {
+		// Re-read under the output lock so IDs added by another run after our
+		// initial read are never dropped when writing the updated registry.
+		var latest CardIDRegistry
+		latestRaw, err := os.ReadFile(opts.cardIDsPath)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(latestRaw, &latest); err != nil {
+			return fmt.Errorf("%s: %w", opts.cardIDsPath, err)
+		}
+		latest.add(currentIDs)
+		if err := latest.validate(currentIDs); err != nil {
+			return err
+		}
+		d.CardAliases = latest.Aliases
+		if d.CardAliases == nil {
+			d.CardAliases = map[string]string{}
+		}
+		updated, err = json.MarshalIndent(latest, "", "  ")
+		if err != nil {
+			return err
+		}
+		updated = append(updated, '\n')
+		report.Inputs[opts.cardIDsPath] = hash(updated)
+	}
+	sort.Slice(d.Places, func(i, j int) bool { return d.Places[i].ID < d.Places[j].ID })
 	quality, err := qualityReport(d)
 	if err != nil {
 		return err
