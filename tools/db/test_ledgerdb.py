@@ -460,5 +460,25 @@ class CardRegistryTest(unittest.TestCase):
                              ['{"id": "c1"}', '{"id": "c2"}', '{"id": "c3"}'])
 
 
+class DumpTest(unittest.TestCase):
+    def test_dump_of_a_database_missing_a_table_keeps_row_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = synthetic_rows()
+            rows['facility_legacy_id'] = [dict(legacy_id='old-f1', facility_id='f1')]
+            db.write_rows(rows, root / db.ROWS)
+            before = {p.name: p.read_bytes() for p in (root / db.ROWS).iterdir()}
+            sqlite = root / db.DEFAULT_DB
+            db.build(root, sqlite).close()
+            with closing(sqlite3.connect(sqlite)) as edited:
+                edited.execute('DROP TABLE facility_legacy_id')
+                edited.commit()
+            result = subprocess.run([sys.executable, '-B', str(Path(db.__file__)), 'dump', '--root', str(root)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('facility_legacy_id', result.stderr)
+            self.assertEqual({p.name: p.read_bytes() for p in (root / db.ROWS).iterdir()}, before)
+
+
 if __name__ == '__main__':
     unittest.main()

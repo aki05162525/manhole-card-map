@@ -204,6 +204,8 @@ def load(rows):
     db = empty_database()
     db.execute('PRAGMA foreign_keys = OFF')
     errors = [f'{table}: not in tools/db/schema.sql' for table in sorted(set(rows) - set(tables(db)))]
+    # A missing table is an error, not an empty one: an older SQLite file would otherwise dump empty row files.
+    errors += [f'{table}: missing table of tools/db/schema.sql' for table in tables(db) if table not in rows]
     for table in tables(db):
         cols, key, as_json = columns(db, table), primary_key(db, table), json_columns(db, table)
         types = declared_types(db, table)
