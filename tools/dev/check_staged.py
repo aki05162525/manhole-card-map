@@ -3,17 +3,21 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 FULL_FRONTEND = {
     'web/package.json', 'web/bun.lock', 'web/.oxlintrc.json',
-    'web/.oxfmtrc.json', 'web/tsconfig.json', 'web/.stylelintrc.json', 'mise.toml', 'lefthook.yml',
+    'web/.oxfmtrc.json', 'web/.stylelintrc.json', 'mise.toml', 'lefthook.yml',
     'tools/dev/check_staged.py', '.gitignore', 'web/.gitignore',
-    # Lint rules of web/.oxlintrc.json's jsPlugins judge every file.
-    'web/scripts/lint/oxlint-layers.mjs', 'web/scripts/lint/oxlint-app-history.mjs',
 }
+# Lint rules of web/.oxlintrc.json's jsPlugins judge every file, and every
+# tsconfig (tsconfig.json references tsconfig.mapcn.json) shapes the type check
+# and the type-aware lint. Plugin tests and type stubs check only themselves.
+FULL_FRONTEND_PATTERN = re.compile(
+    r'web/tsconfig[^/]*\.json|web/scripts/lint/(?:[^/]+/)*(?![^/]*\.test\.)(?![^/]*\.d\.[mc]?ts$)[^/]+\.[mc]?[jt]s')
 CODE_EXTENSIONS = {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'}
 FORMAT_EXTENSIONS = CODE_EXTENSIONS | {'.css', '.json', '.jsonc', '.html', '.md', '.yaml', '.yml'}
 
@@ -30,7 +34,7 @@ def staged_paths(root=ROOT):
 
 
 def frontend_commands(paths, exists=lambda _: True):
-    if FULL_FRONTEND.intersection(paths):
+    if any(p in FULL_FRONTEND or FULL_FRONTEND_PATTERN.fullmatch(p) for p in paths):
         return [['bun', 'run', name] for name in ['lint', 'format:check', 'typecheck', 'lint:css']]
     lint, formatting, styles = [], [], []
     typed = False
