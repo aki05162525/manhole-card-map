@@ -346,6 +346,35 @@ it("keeps the full detail chosen on the drawing when every pin arrives behind it
   expect(location.search).toBe(`?card=${E}`);
 });
 
+it("leaves the full history entry behind when the chosen card's first detail arrives", async () => {
+  await openTokyo();
+  const at = drawn().get("p5")!;
+  fireEvent.click(drawing(), { clientX: at.x, clientY: at.y });
+  await screen.findByRole("region", { name: "カードの詳細" });
+  fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
+  expect(history.state).toMatchObject({ sheet: "full" });
+  await send(TOKYO);
+  await screen.findByRole("heading", { name: "八王子市", level: 2 });
+  expect(
+    screen.getByRole("button", { name: "詳細を全画面で開く" }),
+  ).toBeTruthy();
+  await waitFor(() => expect(history.state?.sheet).toBeUndefined());
+});
+
+it("finishes closing when the chosen card's first detail arrives during the close motion", async () => {
+  await openTokyo();
+  const at = drawn().get("p5")!;
+  fireEvent.click(drawing(), { clientX: at.x, clientY: at.y });
+  const detail = await screen.findByRole("region", { name: "カードの詳細" });
+  fireEvent.click(within(detail).getByRole("button", { name: "閉じる" }));
+  await send(TOKYO);
+  await waitFor(
+    () =>
+      expect(screen.queryByRole("region", { name: "カードの詳細" })).toBeNull(),
+    { timeout: 1000 },
+  );
+});
+
 /** A finger on the drawing at (x, y), moved by (dx, dy), or only put down. */
 function touch(x: number, y: number) {
   const at = { pointerId: 1, pointerType: "touch", clientX: x, clientY: y };

@@ -156,6 +156,7 @@ export function useDetailSheet(
   /** Takes what a motion or a drag left on the panel, and what waited on it. */
   const releasePanel = useCallback(() => {
     window.clearTimeout(closing.current);
+    closing.current = undefined;
     window.clearTimeout(motionTimer.current);
     detailRef.current?.style.removeProperty("transform");
     detailRef.current?.style.removeProperty("transition");
@@ -232,20 +233,33 @@ export function useDetailSheet(
   // same cards (every pin, another prefecture's places) keeps the sheet.
   const group = selection?.ids.join() ?? "";
   const arrived = !!selection?.ids.some((id) => detail.cards.has(id));
-  const [shown, setShown] = useState({ cardId, group, arrived });
-  if (
-    shown.cardId !== cardId ||
-    shown.group !== group ||
-    (arrived && !shown.arrived)
-  ) {
-    setShown({ cardId, group, arrived });
+  const [shown, setShown] = useState({
+    cardId,
+    group,
+    arrived,
+    sameSelection: false,
+  });
+  const sameSelection = shown.cardId === cardId && shown.group === group;
+  if (!sameSelection || (arrived && !shown.arrived)) {
+    setShown({ cardId, group, arrived, sameSelection });
     setOpening(true);
     setSheetState("summary");
     setLayoutFull(false);
   }
-  useLayoutEffect(releasePanel, [releasePanel, shown]);
+  useLayoutEffect(() => {
+    if (shown.sameSelection) {
+      // First detail for the same selection: let an in-progress close finish,
+      // and step back out of a full-view history entry made while loading.
+      if (closing.current !== undefined || pending.current.close) return;
+      releasePanel();
+      if (sheetInHistory() === "full") leaveFull();
+      return;
+    }
+    releasePanel();
+  }, [leaveFull, releasePanel, shown]);
   const bodyKey = useMemo(() => ({ selection, shown }), [selection, shown]);
   const close = useCallback(() => {
+    closing.current = undefined;
     clearSelection();
     if (searchDetail) dismissCard();
     else if (cardId || issues.length) closeCard();
