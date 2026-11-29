@@ -20,8 +20,9 @@ import type { PrivateRead } from "../contract/private-api";
  * read on its way is shared. Only reads that passed their check
  * (`PrivateRead`), and what a write answered changes of them
  * (`amend`): the invitation's link is part of the friends' read, a new one
- * included. A write that answers less drops the read (`outdate`). Recovery codes and anything halfway stay with the screen that
- * showed them.
+ * included. A write whose answer says less drops the read (`outdate`).
+ * Recovery codes and anything halfway stay with the screen that showed
+ * them.
  */
 type Entry = {
   mark: string;
