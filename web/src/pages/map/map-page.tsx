@@ -331,7 +331,9 @@ function MapContent({
   }, [stagePins, shownSelected]);
   const [asked, setAsked] = useState(false);
   const mapStarted = useMapEngine({
-    usable: !focus.pref || !!places.file || !!places.failed,
+    // A prefecture's file that is gone leaves the page to be read again:
+    // the map, of the same generation, waits for it too.
+    usable: !focus.pref || !!places.file || places.failed === "failed",
     busy: places.pending,
     // The map shows what the drawing cannot. A file that is gone is not
     // shown by the map either: the page is read again.
