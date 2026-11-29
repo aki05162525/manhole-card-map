@@ -40,7 +40,7 @@ pending result so it cannot zoom the map or report an obsolete error.
 
 Local changes (map controls): the zoom buttons pass `{ originalEvent }` with the
 click's native event to `zoomTo`, so a zoom pressed by the user reaches the
-application's `zoomstart` listener as a gesture and closes the floating detail
+application's `zoomstart` listener as a gesture and collapses the floating detail
 as a pinch does (`src/features/map/map-dismiss.ts`), unlike its own camera moves. Their accessible names are Japanese (「拡大」
 「縮小」): `MapControls` draws its own buttons, so MapLibre's
 `NavigationControl.*` locale entries never reach them. The other control

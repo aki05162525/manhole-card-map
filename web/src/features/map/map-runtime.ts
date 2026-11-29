@@ -292,6 +292,7 @@ export function createMapRuntime(
     // selection supersedes both, a later move of the app's the camera's.
     let selecting = 0;
     let moving = 0;
+    let focusedBeforeReady = false;
     const select = (pins: Pin[]) => {
       if (disposed || hidden) return;
       setSourceData(map, SELECTED, pinsGeoJSON(pins, dark));
@@ -344,6 +345,7 @@ export function createMapRuntime(
           callbacks.current.countPinsSource,
         );
         // Until the map is handed over nobody watches the move.
+        if (!initialized) focusedBeforeReady = true;
         fitLevel(next, bounds, options, initialized ? duration() : 0);
       },
       locate(lat, lng) {
@@ -391,7 +393,7 @@ export function createMapRuntime(
       // is measured again in case a panel changed meanwhile.
       const initial = callbacks.current;
       if (initial.stageView) jumpLevel(initial.focus, initial.stageView);
-      else if (!initial.selectedPins.length) {
+      else if (!initial.selectedPins.length && !focusedBeforeReady) {
         const { bounds, ...options } = levelCamera(
           frame(),
           initial.focus,

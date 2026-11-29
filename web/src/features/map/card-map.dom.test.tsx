@@ -375,8 +375,8 @@ test("a map that loads or changes theme behind another screen moves and redraws 
   );
   act(() => fake.emit("idle"));
   expect(tokyo.onReady).toHaveBeenCalledTimes(1);
-  // Every move it makes opens the level now shown, without playing it.
-  expect(fake.map.fitBounds).toHaveBeenCalled();
+  // Opening the level now shown moves the camera once, without playing it.
+  expect(fake.map.fitBounds).toHaveBeenCalledTimes(1);
   for (const [bounds, options] of fake.map.fitBounds.mock.calls) {
     expect(bounds).toEqual(focusCamera(tokyo.focus, [pin]).bounds);
     expect(options).toMatchObject({ duration: 0 });
