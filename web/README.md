@@ -99,7 +99,7 @@ lint・型検査・ビルド・テストは独立したジョブで走る。PR �
 
 実地図の計測は、稼働中の専用サーバーに対して `REAL_DATA_ORIGIN=http://127.0.0.1:4173 mise exec -- node scripts/perf/map-performance.mjs <label>`、集計は `mise exec -- node scripts/perf/summarize-map-performance.mjs <label>`。計測条件とマークはスクリプトを参照し（県の施設ピンを押せるようになった時刻は `stage-pins-ready`、動かせる地図に交代した時刻は `map-ready`）、転送量は県のピンが押せるまで・交代まで・その後に分けて、押せるようになった時刻と押した時刻は別に読む（押す間の待ちはスクリプトのもの）。実行中にほかのビルド・ブラウザー試験を重ねない。workerの通信記録が欠けても0バイトとみなさず、TBTを実利用者のINPと混同しない。
 
-サイズ予算は `bun run sizes --fixture --check` がCIで検査する（対象と値は `scripts/perf/size-budgets.mjs`）。Viteの500KB警告とは別の検査で、警告の閾値を変えて解消扱いにしない。実データを生成した本番ビルドでは `bun run sizes --check` でHTML・フォント・データも集計できる。`mise exec -- node scripts/browser/worker-cache.browser-check.mjs` は実データの `dist` を一時ポートで配信し、再読込時のworker再取得の有無と、オフライン中の検索・詳細を検査して終了する。
+CIはアカウントを有効にした（`VITE_ACCOUNTS_ENABLED=true`）fixture を1回ビルドし、その成果物で、各ページの最初の表示の境界（地図のコード・パスキーのコード・HTMLに埋めた集計）を `node scripts/deploy/check-deploy.mjs --fixture dist-fixture` が、サイズ予算を `bun run sizes --fixture --check` が検査する（対象と値は `scripts/perf/size-budgets.mjs`）。Viteの500KB警告とは別の検査で、警告の閾値を変えて解消扱いにしない。実データを生成した本番ビルドでは `bun run sizes --check` でHTML・フォント・データも集計できる。`mise exec -- node scripts/browser/worker-cache.browser-check.mjs` は実データの `dist` を一時ポートで配信し、再読込時のworker再取得の有無と、オフライン中の検索・詳細を検査して終了する。
 
 地図データの出典は [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md) を参照。
 

@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { checkBudgets, linkedStylesheets } from "../perf/size-budgets.mjs";
 
 describe("Brotli budgets", () => {
@@ -85,3 +90,41 @@ it("reads stylesheet links, not preloads or other links, from an entry page", ()
     ),
   ).toEqual(["/assets/main-a1.css", "/assets/tokens-b2.css"]);
 });
+
+// What `bun run sizes --fixture --check` reads: a font file of either kind
+// in the build fails the budget that forbids web fonts.
+it.each(["a.woff", "a.woff2"])(
+  "fails the size check of a build with %s in it",
+  async (font) => {
+    const cwd = await mkdtemp(join(tmpdir(), "sizes-"));
+    try {
+      const output = join(cwd, "dist-fixture");
+      await mkdir(join(output, "assets"), { recursive: true });
+      await mkdir(join(output, "data"));
+      await writeFile(
+        join(output, "index.html"),
+        '<link rel="stylesheet" href="/assets/app.css">',
+      );
+      for (const file of [
+        "app.css",
+        "app.js",
+        "maplibre-gl-a1.js",
+        "maplibre-gl-worker-a1.js",
+      ])
+        await writeFile(join(output, "assets", file), "x");
+      const run = () =>
+        promisify(execFile)(
+          process.execPath,
+          [resolve("scripts/perf/sizes.mjs"), "--fixture", "--check"],
+          { cwd },
+        );
+      await expect(run()).resolves.toBeDefined();
+      await writeFile(join(output, "assets", font), "font");
+      await expect(run()).rejects.toThrow(
+        `web fonts: dist-fixture/assets/${font} must not be built`,
+      );
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+);
