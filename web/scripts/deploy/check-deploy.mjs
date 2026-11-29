@@ -242,16 +242,22 @@ const mapEngine = /\/(?:card-map|maplibre-gl)-[\w-]+\.js"/;
 // the script has loaded (`src/pages/map/map-shell.tsx`).
 const mapShell =
   /<div id="root"[^>]*><main class="explorer"><header class="map-search-bar"/;
-// Pages and files other than the map's HTML: each rule's path, a splat
-// standing for a name.
-export async function checkFirstView(directory, dataPath) {
+// `withHeaders`: the build ships `_headers` (real-data builds), whose CSP
+// has to allow the map's own script and style and the basemap it warms its
+// connections to. A fixture build has none, and is checked without.
+export async function checkFirstView(
+  directory,
+  dataPath,
+  { withHeaders = true } = {},
+) {
   const root = resolve(directory);
-  // The map warms its connections to the basemap, which its CSP allows;
-  // `_headers` ships with real-data builds only.
-  const headers = await readFile(resolve(root, "_headers"), "utf8").catch(
-    () => "",
-  );
-  const connect = headers.match(/connect-src ([^;\n]+)/)?.[1].split(" ");
+  const headers = withHeaders
+    ? await readFile(resolve(root, "_headers"), "utf8")
+    : undefined;
+  const connect =
+    headers === undefined
+      ? undefined
+      : (headers.match(/connect-src ([^;\n]+)/)?.[1].split(" ") ?? []);
   for (const [page, file] of Object.entries(firstViewData)) {
     const html = await readFile(resolve(root, page), "utf8");
     const links = (rel) =>
@@ -278,7 +284,7 @@ export async function checkFirstView(directory, dataPath) {
       if (!mapShell.test(html))
         throw new Error(`${page}: no search bar before the script`);
       // The national level drawn by the HTML alone, which the CSP allows.
-      checkFirstPaint(html, { headers: headers || undefined });
+      checkFirstPaint(html, { headers });
       continue;
     }
     const dataHref = `${dataPath}/${file}`;
@@ -306,6 +312,16 @@ export async function checkFirstView(directory, dataPath) {
       throw new Error(`${page}: map summary differs from ${dataPath}`);
   }
 }
+/**
+ * What a fixture build is held to: the same boundaries between the pages'
+ * first views, read from the data at `/data` (the only copy it has).
+ */
+async function checkFixture(directory = "dist-fixture") {
+  const root = resolve(directory);
+  await checkCatalogDependencies(root);
+  await checkAuthBoundary(root);
+  await checkFirstView(root, "/data", { withHeaders: false });
+}
 export async function checkDeploy(directory = "dist") {
   const root = resolve(directory);
   const exists = async (name) =>
@@ -330,6 +346,9 @@ export async function checkDeploy(directory = "dist") {
     "terms.html",
     "friends.html",
     "friends/invite.html",
+    // The CSP and the other headers, and what Static Assets leaves unserved.
+    "_headers",
+    ".assetsignore",
     ...["full", "pins", "search", "manifest"].map((n) => "data/" + n + ".json"),
   ])
     await access(resolve(root, name));
@@ -405,4 +424,6 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 )
-  await checkDeploy(process.argv[2]);
+  await (process.argv[2] === "--fixture"
+    ? checkFixture(process.argv[3])
+    : checkDeploy(process.argv[2]));

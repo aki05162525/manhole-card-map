@@ -36,6 +36,7 @@ import { prefectures } from "../../src/prefectures.ts";
 import { checkAccess, retrying, smokeDeploy } from "../deploy/smoke-deploy.mjs";
 import {
   buildStageScript,
+  cspFor,
   inlineHashes,
   withCspHashes,
 } from "../build/first-paint.mjs";
@@ -104,7 +105,6 @@ const versioned = (manifest = manifestBody()) =>
 async function build() {
   dist = await mkdtemp(join(tmpdir(), "deploy-check-"));
   await mkdir(join(dist, "data"));
-  await writeFile(join(dist, "index.html"), mapPage());
   await mkdir(join(dist, "m"));
   for (const file of [...mapCode, ...mapEngine])
     await writeFile(join(dist, file), "export {};");
@@ -122,6 +122,14 @@ async function build() {
   await mkdir(versioned(), { recursive: true });
   for (const name of dataNames)
     await writeFile(join(versioned(), name + ".json"), content(name));
+  await writeMap(mapPage());
+  await writeFile(join(dist, ".assetsignore"), "*.br\n*.gz\n");
+}
+// The map's HTML, with the CSP allowing its own script and style as the
+// build writes it.
+async function writeMap(html: string) {
+  await writeFile(join(dist, "index.html"), html);
+  await writeFile(join(dist, "_headers"), csp(html));
 }
 beforeEach(build);
 afterEach(async () => {
@@ -191,8 +199,7 @@ test.each([
   );
 });
 test("rejects a map whose own script does not draw its national level", async () => {
-  await writeFile(
-    join(dist, "index.html"),
+  await writeMap(
     mapPage().replace(/<script>[\s\S]*<\/script>/, "<script>void 0</script>"),
   );
   await expect(checkDeploy(dist)).rejects.toThrow(
@@ -219,12 +226,27 @@ test("rejects a map whose CSP blocks its own script", async () => {
 const preconnect = (origin: string) =>
   `<link rel="preconnect" href="${origin}" crossorigin>`;
 // The map's own script and style are allowed by their hashes.
-const policy = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://basemaps.cartocdn.com https://tiles.basemaps.cartocdn.com`;
-const csp = () =>
+const policy = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://basemaps.cartocdn.com https://tiles.basemaps.cartocdn.com; frame-ancestors 'none'`;
+const csp = (html = mapPage()) =>
   withCspHashes(
     `/*\n  Content-Security-Policy: ${policy}\n/\n  Referrer-Policy: no-referrer\n/cards\n  Referrer-Policy: no-referrer\n`,
-    inlineHashes(mapPage()),
+    inlineHashes(html),
   );
+// What Workers Static Assets serves without `_headers`, or with one that
+// a later step emptied: no CSP to allow the map's own script.
+test.each(["_headers", ".assetsignore"])(
+  "rejects a real-data build without %s",
+  async (name) => {
+    await rm(join(dist, name));
+    await expect(checkDeploy(dist)).rejects.toThrow(name);
+  },
+);
+test("rejects an empty _headers instead of skipping the map's CSP", async () => {
+  await writeFile(join(dist, "_headers"), "");
+  await expect(checkDeploy(dist)).rejects.toThrow(
+    "_headers: the CSP blocks the map's own script",
+  );
+});
 test.each([
   ["https://basemaps.cartocdn.com", true],
   ["https://tiles.example.com", false],
@@ -390,8 +412,8 @@ const apiHeaders = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "same-origin",
 };
-const siteCsp =
-  "default-src 'self'; script-src 'self' 'sha256-map'; frame-ancestors 'none'";
+// The one policy the build wrote for the map (`_headers`).
+const siteCsp = () => cspFor(csp(), "/");
 // The screens of one document carry the same protection (SE-1).
 const screenHeaders = {
   "referrer-policy": "no-referrer",
@@ -437,7 +459,7 @@ const site =
         status,
         headers: {
           "content-type": "text/html; charset=utf-8",
-          "content-security-policy": siteCsp,
+          "content-security-policy": siteCsp(),
           "strict-transport-security": "max-age=31536000",
           ...screenHeaders,
         },
@@ -473,6 +495,39 @@ test("rejects a deploy that answers the map with a second policy", async () => {
     return new Response(response.body, { status: response.status, headers });
   };
   await expect(smokeDeploy(env(), doubled)).rejects.toThrow(
+    "/: content-security-policy",
+  );
+});
+// The response's CSP is the one the build wrote: another hash, a dropped
+// style hash or a second policy (whatever it starts with) blocks the map.
+test.each([
+  [
+    "another script hash",
+    (policy: string) =>
+      policy.replace(/(script-src 'self') 'sha256-[^']+'/, "$1 'sha256-other'"),
+  ],
+  [
+    "no style hash",
+    (policy: string) =>
+      policy.replace(/(style-src 'self') 'sha256-[^']+'/, "$1"),
+  ],
+  [
+    "a second policy of another directive",
+    (policy: string) => `${policy}, script-src 'none'`,
+  ],
+])("rejects a deploy whose map CSP has %s", async (_, change) => {
+  const fetchSite = site();
+  const changed = async (input: URL | RequestInfo, init?: RequestInit) => {
+    const response = await fetchSite(input, init);
+    const served = response.headers.get("content-security-policy");
+    // Access answers `/` without one first.
+    if (new URL(requestUrl(input)).pathname !== "/" || !served) return response;
+    const headers = new Headers(response.headers);
+    expect(change(served)).not.toBe(served);
+    headers.set("content-security-policy", change(served));
+    return new Response(response.body, { status: response.status, headers });
+  };
+  await expect(smokeDeploy(env(), changed)).rejects.toThrow(
     "/: content-security-policy",
   );
 });

@@ -161,10 +161,19 @@ jobs:
           args=(--shard="$TEST_SHARD_INDEX/$TEST_SHARD_COUNT")
           if [ "$TEST_SHARD_COUNT" -gt 1 ]; then args+=(--passWithNoTests); fi
           bun run test:ci "${args[@]}"
+      # Accounts enabled, as the site is built: the boundaries and budgets
+      # below then see the account, friends and record code too.
       - name: Build with explicit synthetic fixtures
         if: matrix.task == 'build'
         working-directory: web
+        env:
+          VITE_ACCOUNTS_ENABLED: "true"
         run: bun run build:fixture:ci
+
+      - name: Check the pages' first views (map code, passkeys, summaries)
+        if: matrix.task == 'build'
+        working-directory: web
+        run: node scripts/deploy/check-deploy.mjs --fixture dist-fixture
 
       - name: Enforce Brotli size budgets (code, CSS, module worker)
         if: matrix.task == 'build'

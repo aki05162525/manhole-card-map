@@ -6,7 +6,7 @@ const results = [];
 const output = fixture ? "dist-fixture" : "dist";
 for (const dir of [output, `${output}/assets`, `${output}/data`])
   for (const file of await readdir(dir)) {
-    if (!/\.(m?js|css|html|json|geojson|woff2)$/.test(file)) continue;
+    if (!/\.(m?js|css|html|json|geojson|woff2?)$/.test(file)) continue;
     const b = await readFile(`${dir}/${file}`);
     results.push({
       file: `${dir}/${file}`,

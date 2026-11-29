@@ -1,4 +1,5 @@
 // Bytes, Brotli quality 11, without depending on generated chunk hashes.
+// Measured on the fixture build with accounts enabled, as the site is built.
 // "all …" budgets sum every page's assets, shared and lazy chunks included, so
 // they catch growth anywhere. "map entry CSS" sums only the stylesheets that
 // index.html links, so growth on map startup shows up on its own.
@@ -8,19 +9,24 @@ export const budgets = [
     pattern: /\/assets\/maplibre-gl-worker-.*\.m?js$/,
     limit: 130_000,
   },
-  // 522,816 bytes, plus 2%: 519,222 before a prefecture was drawn without
-  // the map engine (features/map/pref-stage.tsx and its press, ledger and
-  // camera, about 3.6KB), which the map engine is no longer read for.
-  { name: "all JavaScript", pattern: /\/assets\/.*\.m?js$/, limit: 533_000 },
+  // 552,584 bytes, plus 2%. 524,487 without accounts, which the budget was
+  // counted from before (522,816 plus 2%): their code is the rest, about
+  // 28KB, nearly all in chunks the account, friends and record views load
+  // (records-entry 6.1KB, japan-time 2.6KB, friends-screen 2.5KB, seal and
+  // invite 1.2KB each); in the map's own chunks (main, map-screen,
+  // map-resources, site-menu, card-map) about 1.3KB.
+  { name: "all JavaScript", pattern: /\/assets\/.*\.m?js$/, limit: 563_000 },
   {
     name: "MapLibre",
     pattern: /\/assets\/maplibre-gl-(?!worker-).*\.m?js$/,
     limit: 250_000,
   },
-  // 32,347 bytes, plus 2%, since the pages dropped the web font's sheet.
-  // Shared rules live in shared/ui/controls.css to keep one copy.
+  // 34,621 bytes, plus 2%. 32,729 without accounts (32,347 plus 2% before):
+  // the record editor's records.css (1.7KB), and the shared controls
+  // (shared/ui/controls.css, one copy of the shared rules) split out of
+  // account.css into a file of their own (0.2KB more).
   // Includes the map detail and its enlarged card image.
-  { name: "all CSS", pattern: /\/assets\/.*\.css$/, limit: 33_000 },
+  { name: "all CSS", pattern: /\/assets\/.*\.css$/, limit: 35_300 },
   // 14,006 bytes, plus 2%: the tokens and the screen's own CSS (map-screen,
   // site-menu, app, card-data), which the page's script waits for. They are
   // linked after the HTML's own drawing, whose rules the HTML holds
@@ -37,7 +43,7 @@ export const budgets = [
   // rules they use (about 2.6KB; scripts/build/first-paint.mjs). 2,115
   // before, with the bar alone, when the first paint waited for the
   // stylesheets above. The whole of it is to come in the first round trip
-  // (about 14KB).
+  // (about 14KB). 12,910 with accounts, within the same budget.
   { name: "map HTML", pattern: /^[^/]+\/index\.html$/, limit: 13_000 },
   // Pages are written in the device's fonts: a web font's sheet held the
   // first paint back, and its files shared the line with the map.
