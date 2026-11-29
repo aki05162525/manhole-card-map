@@ -261,6 +261,104 @@ describe("static destination pages", () => {
   });
 });
 
+describe("the counters of a card page, as the map's detail lists them", () => {
+  const sections = (data: Data, id = "TEST-TOKYO-1") =>
+    [
+      ...doc(
+        renderStaticPages(data).get(`card/${id}/index.html`)!,
+      ).querySelectorAll(".card-places > section"),
+    ].map((section) => ({
+      heading: section.querySelector("h2")?.textContent,
+      lines: [...section.querySelectorAll(":scope > p")].map(
+        (line) => line.textContent,
+      ),
+      facts: [...section.querySelectorAll(".card-place-details > *")].map(
+        (fact) => fact.textContent,
+      ),
+    }));
+  it("gives a counter of several the card's hours only when it is the card's one place", () => {
+    // 01-424-A001: the card's hours belong to another of its counters.
+    const data = sample();
+    data.cards[0].status = "active";
+    data.cards[0].hours = ["10:00～16:00（カード全体）"];
+    data.cards[1].hours = ["10:00～16:00（カード全体）"];
+    expect(sections(data).map((section) => section.facts.slice(0, 2))).toEqual([
+      ["配布時間", "9:00–17:00（合成）"],
+      ["配布時間", "配布時間は未確認です。"],
+    ]);
+    expect(sections(data, "TEST-TOKYO-2")[0].facts.slice(0, 2)).toEqual([
+      "配布時間",
+      "10:00～16:00（カード全体）",
+    ]);
+  });
+  it("heads each counter with the days it serves, so a stand-in is not read as a second place to go", () => {
+    const data = sample();
+    data.relations[0].applies = {
+      kind: "calendar",
+      weekdays: [1, 2, 3, 4, 5],
+      holiday: "exclude",
+    };
+    data.relations[2].applies = {
+      kind: "closedDayOf",
+      placeId: "test-shared",
+      closure: "all",
+    };
+    expect(sections(data).map((section) => section.heading)).toEqual([
+      "平日 合成テスト共同配布所",
+      "合成テスト共同配布所の休館日 合成テスト休日配布所",
+    ]);
+  });
+  it("names a counter's own state only where it differs from a card still given out", () => {
+    const data = sample();
+    data.cards[0].status = "suspended";
+    // The card's pause covers every counter: none reads "配布中".
+    expect(sections(data).flatMap((section) => section.lines)).not.toContain(
+      "この窓口は配布中",
+    );
+    data.cards[0].status = "active";
+    data.relations[2].status = "ended";
+    expect(sections(data).map((section) => section.lines[0])).toEqual([
+      undefined,
+      "この窓口は終了",
+    ]);
+  });
+  it("lists a counter the ledger repeats once, and keeps its period", () => {
+    const data = sample();
+    data.relations.push(structuredClone(data.relations[0]));
+    data.relations[2].validFrom = "2026-04-01";
+    data.relations[2].validTo = "2027-03-31";
+    const counters = sections(data);
+    expect(counters).toHaveLength(2);
+    expect(counters[1].facts).toContain("2026-04-01 ～ 2027-03-31");
+  });
+  it("shows the address only of a counter whose point is not confirmed", () => {
+    const page = doc(
+      renderStaticPages(sample()).get("card/TEST-TOKYO-1/index.html")!,
+    );
+    expect(page.body.textContent).toContain("架空 & テスト #2");
+    expect(page.body.textContent).not.toContain("テスト住所（訪問不可）");
+  });
+  it("does not announce the hours a card's only counter already shows", () => {
+    const data = sample();
+    data.cards[1].hours = ["9:00～17:00"];
+    data.relations[1].upcoming = [
+      {
+        validFrom: "2027-04-01",
+        status: "active",
+        hours: ["9:00～17:00"],
+        condition: "",
+      },
+    ];
+    const page = doc(
+      renderStaticPages(data).get("card/TEST-TOKYO-2/index.html")!,
+    );
+    expect(
+      [...page.querySelectorAll(".upcoming-changes li")].map(
+        (item) => item.textContent,
+      ),
+    ).toEqual(["2027-04-01から配布中"]);
+  });
+});
 describe("the card's image on its page", () => {
   afterEach(() => vi.unstubAllEnvs());
   const image = {

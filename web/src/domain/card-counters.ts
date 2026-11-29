@@ -23,7 +23,8 @@ const isPaused = (status: Status | undefined) =>
   status === "ended" || status === "suspended";
 
 /**
- * The card's counters, the one at `firstPlaceId` first. A relation the ledger
+ * The card's counters, the one at `firstPlaceId` first: what the map's detail
+ * and the card's page both list. A relation the ledger
  * repeats word for word is one counter, and counters that would read the same
  * are numbered, so no two rows of the list look alike.
  */
@@ -48,6 +49,8 @@ export function cardCounters(
       relation.validFrom,
       relation.validTo,
       relation.review,
+      // Rows alike today may still plan different changes: each plan stays.
+      relation.upcoming,
     ]);
   // Of relations that read the same, keep one with a source: it may be the only way to check.
   const kept = new Map<string, Relation>();

@@ -33,7 +33,9 @@ it("says when the hours change and what they become (Mibu A2)", () => {
       },
     ],
   });
-  expect(upcomingChanges(current, names)).toEqual([
+  expect(
+    upcomingChanges({ relation: current, hours: current.hours ?? null }, names),
+  ).toEqual([
     {
       from: "2027-01-20",
       status: "active",
@@ -56,9 +58,9 @@ it("names only the status when a closed counter reopens with the same hours (Daz
       },
     ],
   });
-  expect(upcomingChanges(current, names)).toEqual([
-    { from: "2026-12-23", status: "active", detail: "" },
-  ]);
+  expect(
+    upcomingChanges({ relation: current, hours: current.hours ?? null }, names),
+  ).toEqual([{ from: "2026-12-23", status: "active", detail: "" }]);
 });
 
 it.each(["suspended", "ended"] as const)(
@@ -76,9 +78,12 @@ it.each(["suspended", "ended"] as const)(
         },
       ],
     });
-    expect(upcomingChanges(current, names)).toEqual([
-      { from: "2026-11-30", status, detail: "" },
-    ]);
+    expect(
+      upcomingChanges(
+        { relation: current, hours: current.hours ?? null },
+        names,
+      ),
+    ).toEqual([{ from: "2026-11-30", status, detail: "" }]);
   },
 );
 
@@ -100,7 +105,9 @@ it("states a changed day condition, its end and a new note, in the given order",
       { validFrom: "2026-11-01", status: "ended", condition: "" },
     ],
   });
-  expect(upcomingChanges(current, names)).toEqual([
+  expect(
+    upcomingChanges({ relation: current, hours: current.hours ?? null }, names),
+  ).toEqual([
     {
       from: "2026-09-01",
       status: "active",
@@ -111,6 +118,26 @@ it("states a changed day condition, its end and a new note, in the given order",
 });
 
 it("has nothing to announce without later periods", () => {
-  expect(upcomingChanges(relation({}), names)).toEqual([]);
-  expect(upcomingChanges(relation({ upcoming: [] }), names)).toEqual([]);
+  for (const current of [relation({}), relation({ upcoming: [] })])
+    expect(upcomingChanges({ relation: current, hours: null }, names)).toEqual(
+      [],
+    );
+});
+
+it("compares later hours with the hours the counter shows now, not only its own", () => {
+  // A card's only counter shows the card's hours when the relation has none:
+  // the same hours later are no change.
+  const current = relation({
+    upcoming: [
+      {
+        validFrom: "2027-04-01",
+        status: "active",
+        hours: ["9:00～17:00"],
+        condition: "1人1枚",
+      },
+    ],
+  });
+  expect(
+    upcomingChanges({ relation: current, hours: ["9:00～17:00"] }, names),
+  ).toEqual([{ from: "2027-04-01", status: "active", detail: "\n1人1枚" }]);
 });

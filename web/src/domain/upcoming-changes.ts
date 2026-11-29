@@ -1,7 +1,6 @@
 import { appliesLabel } from "./applies";
-import type { Data, Status } from "./types";
-
-type Relation = Data["relations"][number];
+import type { Counter } from "./card-counters";
+import type { Status } from "./types";
 
 const paused = (status: string) => status === "ended" || status === "suspended";
 const same = (a: unknown, b: unknown) =>
@@ -11,12 +10,13 @@ const same = (a: unknown, b: unknown) =>
  * A counter's later periods, as checked on the data's evaluation date: from
  * when, its status and, in `detail`, only what differs from now (following
  * the status label on its line, then one line each). Hours and days
- * of a closed counter are not stated. A plan is shown, never applied: it does
- * not choose a counter, a status or a destination, and it is not compared with
- * the browser's date.
+ * of a closed counter are not stated. Hours are compared with those the
+ * counter shows now, which may be the card's. A plan is shown, never applied:
+ * it does not choose a counter, a status or a destination, and it is not
+ * compared with the browser's date.
  */
 export function upcomingChanges(
-  relation: Relation,
+  { relation, hours }: Pick<Counter, "relation" | "hours">,
   placeName: (id: string) => string,
 ): { from: string; status: Status; detail: string }[] {
   return (relation.upcoming ?? []).map((change) => {
@@ -27,7 +27,7 @@ export function upcomingChanges(
         : "";
     let detail = when + (change.validTo ? `・${change.validTo}まで` : "");
     const lines: string[] = [];
-    if (open && change.hours?.length && !same(change.hours, relation.hours))
+    if (open && change.hours?.length && !same(change.hours, hours))
       lines.push(...change.hours);
     if (change.condition && change.condition !== relation.condition)
       lines.push(change.condition);

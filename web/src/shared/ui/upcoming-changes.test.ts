@@ -8,14 +8,17 @@ type Relation = Data["relations"][number];
 const render = (upcoming: Relation["upcoming"], asOf?: string) =>
   renderToStaticMarkup(
     createElement(UpcomingChanges, {
-      relation: {
-        cardId: "card",
-        placeId: "a",
-        condition: "",
-        periodRaw: "",
-        alternativeRaw: "",
-        status: "active",
-        ...(upcoming ? { upcoming } : {}),
+      counter: {
+        relation: {
+          cardId: "card",
+          placeId: "a",
+          condition: "",
+          periodRaw: "",
+          alternativeRaw: "",
+          status: "active",
+          ...(upcoming ? { upcoming } : {}),
+        },
+        hours: null,
       },
       asOf,
       placeName: (id) => id,

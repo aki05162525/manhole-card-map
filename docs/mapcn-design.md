@@ -41,6 +41,8 @@ Vite + React + mapcn / MapLibreで、配布施設を探し、受取後に蓋へ�
 - 住所は位置未確定・取り下げ済み施設の検索先を確認するために表示する。電話番号は詳細・カードページへ表示しない。
 - 許諾画像はクレジットと一緒に出し、切り抜き・角丸・重ね表示・加工をしない。読込失敗時は画像と枠を消す。許諾・追加は [データ保守](data-maintenance.md#カード画像の追加) に従う。
 
+地図の詳細とカードページは、同じ `cardCounters`（`web/src/domain/card-counters.ts`）で窓口ごとの配布時間・曜日の条件・状態・重複の整理を決める。複数窓口のカードで窓口に時間がなければ、カード全体の時間を当てずに未確認とする。今後の変更は、その窓口が今表示している時間と比べる。
+
 窓口の整理と初期選択は `web/src/domain/card-counters.ts`、地図上の詳細の描画は `web/src/features/card-detail/`、カードページの描画は `web/src/pages/card/static-pages.tsx`、段・窓口の選択は `web/src/pages/map/use-detail-selection.ts`、シートは同ディレクトリの `use-detail-sheet.ts`・`use-explorer-layout.ts`・`detail-sheet.css` を参照。
 
 ## 描画と寿命

@@ -5,6 +5,7 @@ import {
   prefecturePages,
   otherPrefecturePage,
 } from "../../domain/prefecture-pages";
+import { cardCounters } from "../../domain/card-counters";
 import { catalogPrefCode } from "../../domain/catalog-summary";
 import { municipalityName } from "../../domain/card-presentation";
 import { lidMapLink, safeHttpUrl } from "../../domain/map-links";
@@ -169,13 +170,15 @@ export function renderStaticPages(
   // The lists a card's breadcrumb leads to: the prefectures that have a
   // card (`../cards/static-catalog.tsx` writes each one's page).
   const lists: string[] = [];
+  const placeName = (id: string) =>
+    data.places.find((place) => place.id === id)?.name || id;
   // A counter where a card's distribution has ended is no longer one of its
   // counters: it joins no card to another.
-  const counters = new Map<string, string[]>();
+  const cardsAt = new Map<string, string[]>();
   for (const relation of data.relations)
     if (relation.status !== "ended")
-      counters.set(relation.placeId, [
-        ...(counters.get(relation.placeId) ?? []),
+      cardsAt.set(relation.placeId, [
+        ...(cardsAt.get(relation.placeId) ?? []),
         relation.cardId,
       ]);
   for (const pref of [...prefecturePages, otherPrefecturePage]) {
@@ -188,6 +191,7 @@ export function renderStaticPages(
     for (const card of cards) {
       const name = `${prefecturedName(card)}のマンホールカード`;
       const relations = data.relations.filter((r) => r.cardId === card.id);
+      const counters = cardCounters(data, card);
       const source = [
         ...relations.map((relation) => relation.evidence?.sourceUrl),
         ...(card.links ?? []),
@@ -197,7 +201,7 @@ export function renderStaticPages(
       const lid = lidMapLink(card.lid);
       const atCounters = new Set(
         relations.flatMap((relation) =>
-          relation.status === "ended" ? [] : counters.get(relation.placeId)!,
+          relation.status === "ended" ? [] : cardsAt.get(relation.placeId)!,
         ),
       );
       pages.set(
@@ -243,32 +247,51 @@ export function renderStaticPages(
                   <dd>{card.issued || "記載なし"}</dd>
                   <dt>配布場所</dt>
                   <dd className="card-places">
-                    {relations.map((relation, i) => {
-                      const place = data.places.find(
-                        (p) => p.id === relation.placeId,
-                      );
-                      const hours = relation.hours?.length
-                        ? relation.hours
-                        : card.hours;
+                    {counters.map((counter, i) => {
+                      const { relation, place } = counter;
+                      // As on the map: only to check where a search by address leads.
+                      const address =
+                        place.locationReview?.status === "withdrawn" ||
+                        place.coordinate.status !== "confirmed"
+                          ? place.address
+                          : "";
                       return (
-                        <section key={`${relation.placeId}-${i}`}>
-                          <h2>{place?.name || "配布場所の名称未確認"}</h2>
-                          {relation.status &&
-                            relation.status !== card.status && (
-                              <p>この窓口は{labels[relation.status]}</p>
-                            )}
+                        <section key={i}>
+                          <h2>
+                            {counter.when && `${counter.when} `}
+                            {counter.name}
+                          </h2>
+                          {counter.status !== card.status && (
+                            <p>この窓口は{labels[counter.status]}</p>
+                          )}
                           {relation.review === "needs-review" && (
                             <p>配布情報は未確認です。</p>
                           )}
                           <dl className="card-place-details">
                             <dt>配布時間</dt>
                             <dd>
-                              {hours?.join("\n") || "配布時間は未確認です。"}
+                              {counter.hours?.join("\n") ||
+                                "配布時間は未確認です。"}
                             </dd>
                             {relation.condition && (
                               <>
                                 <dt>配布条件</dt>
                                 <dd>{relation.condition}</dd>
+                              </>
+                            )}
+                            {(relation.validFrom || relation.validTo) && (
+                              <>
+                                <dt>適用期間</dt>
+                                <dd>
+                                  {relation.validFrom || "開始日未確認"} ～{" "}
+                                  {relation.validTo || "終了日未指定"}
+                                </dd>
+                              </>
+                            )}
+                            {address && (
+                              <>
+                                <dt>所在地</dt>
+                                <dd>{address}</dd>
                               </>
                             )}
                           </dl>
@@ -277,16 +300,14 @@ export function renderStaticPages(
                             <p>{relation.alternativeRaw}</p>
                           )}
                           <UpcomingChanges
-                            relation={relation}
+                            counter={counter}
                             asOf={data.evaluatedAt}
-                            placeName={(id) =>
-                              data.places.find((p) => p.id === id)?.name || id
-                            }
+                            placeName={placeName}
                           />
                         </section>
                       );
                     })}
-                    {!relations.length && (
+                    {!counters.length && (
                       <>
                         <p className="static-lines">
                           {card.placeText?.join("\n") || "配布場所の登録なし"}
