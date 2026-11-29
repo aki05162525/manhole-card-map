@@ -109,21 +109,18 @@ type Data struct {
 	Pins              []Pin             `json:"pins"`
 }
 type Check struct {
-	Kind             string   `json:"kind"`
-	Index            int      `json:"index"`
-	Image            string   `json:"image"`
-	Code             string   `json:"code"`
-	City             string   `json:"city"`
-	Lat              *float64 `json:"lat"`
-	Lng              *float64 `json:"lng"`
-	CoordinateSource string   `json:"coordinateSource"`
-	CoordinateLevel  string   `json:"coordinateLevel"`
-	OverrideReviewer string   `json:"overrideReviewer"`
-	Source           *struct {
-		Place    int  `json:"place"`
-		Borrowed bool `json:"borrowed"`
-	} `json:"source"`
-	ByName struct {
+	Kind             string       `json:"kind"`
+	Index            int          `json:"index"`
+	Image            string       `json:"image"`
+	Code             string       `json:"code"`
+	City             string       `json:"city"`
+	Lat              *float64     `json:"lat"`
+	Lng              *float64     `json:"lng"`
+	CoordinateSource string       `json:"coordinateSource"`
+	CoordinateLevel  string       `json:"coordinateLevel"`
+	OverrideReviewer string       `json:"overrideReviewer"`
+	Source           *CheckSource `json:"source"`
+	ByName           struct {
 		Status string `json:"status"`
 	} `json:"byName"`
 	ByCode struct {
@@ -305,7 +302,7 @@ func build(opts buildOptions) error {
 		overrides[o.Image] = b
 	}
 	lids := map[int]Check{}
-	pcs := map[string]Check{}
+	var distributionChecks []Check
 	for _, b := range report.Results {
 		var c Check
 		if err := json.Unmarshal(b, &c); err != nil {
@@ -314,7 +311,7 @@ func build(opts buildOptions) error {
 		if c.Kind == "lid" {
 			lids[c.Index] = c
 		} else if c.Source != nil {
-			pcs[fmt.Sprintf("%d/%d", c.Index, c.Source.Place)] = c
+			distributionChecks = append(distributionChecks, c)
 		}
 	}
 	f, e := os.Open(opts.list)
@@ -323,6 +320,10 @@ func build(opts buildOptions) error {
 	}
 	rows, e := gkp.ParseList(f)
 	f.Close()
+	if e != nil {
+		return e
+	}
+	pcs, e := placeCandidates(rows, distributionChecks)
 	if e != nil {
 		return e
 	}
@@ -372,7 +373,7 @@ func build(opts buildOptions) error {
 		parsed := gkp.ParsePlaces(r.Place)
 		for i, p := range parsed.Places {
 			pc := Coordinate{Status: "unconfirmed", Source: "保存済み一覧", Reason: "今回の座標取得対象外または住所なし", Review: "未確認"}
-			if check, ok := pcs[fmt.Sprintf("%d/%d", r.Index, i)]; ok {
+			if check, ok := pcs[placeCandidateKey(r.Index, i)]; ok {
 				pc = placeCoordinate(check)
 			}
 			// 借用と直接記載は別の出どころとして保持する。座標の品質は ID に含めない。
@@ -468,12 +469,15 @@ func build(opts buildOptions) error {
 	if err := validateOutputDirectories(opts.out, opts.internalOut); err != nil {
 		return err
 	}
-	if err := prepareOutputDir(opts.out); err != nil {
+	outputDirs := []string{opts.out, opts.internalOut}
+	if updated != nil {
+		outputDirs = append(outputDirs, filepath.Dir(opts.cardIDsPath))
+	}
+	release, err := prepareOutputDirs(outputDirs...)
+	if err != nil {
 		return err
 	}
-	if err := prepareOutputDir(opts.internalOut); err != nil {
-		return err
-	}
+	defer release()
 	quality, err := qualityReport(d)
 	if err != nil {
 		return err

@@ -9,10 +9,7 @@ import (
 func TestUncertainPlacesNeverBecomeConfirmed(t *testing.T) {
 	lat, lng := 35.0, 139.0
 	c := Check{Lat: &lat, Lng: &lng, CoordinateLevel: "residential_detail"}
-	c.Source = &struct {
-		Place    int  `json:"place"`
-		Borrowed bool `json:"borrowed"`
-	}{}
+	c.Source = &CheckSource{}
 	c.ByName.Status = "一致"
 	if got := placeCoordinate(c); got.Status != "candidate" {
 		t.Fatal(got)

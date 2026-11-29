@@ -92,10 +92,7 @@ func TestLidCoordinateGeographicBoundaries(t *testing.T) {
 func TestCandidateCannotKeepInvalidGeographicCoordinate(t *testing.T) {
 	lat, lng := 91.0, 139.0
 	c := Check{Lat: &lat, Lng: &lng, CoordinateLevel: "parcel"}
-	c.Source = &struct {
-		Place    int  `json:"place"`
-		Borrowed bool `json:"borrowed"`
-	}{}
+	c.Source = &CheckSource{}
 	c.ByName.Status = "一致"
 	if got := placeCoordinate(c); got.Status != "unconfirmed" || got.Lat != nil {
 		t.Fatal("invalid candidate coordinate retained", got)
