@@ -100,19 +100,20 @@ export function Settings({
     setStatus("");
     return send(action, background);
   };
-  // On entering, a read started ahead of the screen counts as this one.
-  // Each read tells the passkey manager what it found: the passkeys left
-  // after a deletion elsewhere, and the name, which the passkeys made
-  // before they carried it take now. Never from what was kept in memory,
-  // nor from a read behind the screen that an action has overtaken: the
-  // manager may drop a passkey the list lacks, and that read may have
-  // begun before the passkey was added.
-  const reload = async (operation: Operation, { fresh = true } = {}) => {
+  // Each read begins here, the screen open (`fresh`: never one begun
+  // before), and tells the passkey manager what it found: the passkeys
+  // left after a deletion elsewhere, and the name, which the passkeys made
+  // before they carried it take now. Never from what was kept in memory:
+  // the manager may drop a passkey the list lacks, and that read may have
+  // begun before the passkey was added. A read an action has overtaken is
+  // neither drawn nor told: the action changed the screen (`update`) or
+  // reads again.
+  const reload = async (operation: Operation) => {
     const begun = actions.current;
-    const page = await readPrivate(operation, accountRead, { fresh });
+    const page = await readPrivate(operation, accountRead, { fresh: true });
     if (!session.holds(operation.owner)) return false;
-    setAccount({ ...page, owner: operation.owner });
     if (begun !== actions.current) return true;
+    setAccount({ ...page, owner: operation.owner });
     signalPasskeys(
       page.profile,
       page.passkeys.map((passkey) => passkey.id),
@@ -136,7 +137,7 @@ export function Settings({
   const load = useEffectEvent(
     () =>
       void send(async (operation) => {
-        await reload(operation, { fresh: false });
+        await reload(operation);
       }, kept !== null),
   );
   useEffect(() => load(), []);

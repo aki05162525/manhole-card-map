@@ -1453,7 +1453,10 @@ it.each([
   },
 );
 
-it("starts reading the friends and the account when the menu opens, and only once", async () => {
+// The account's settings are read only once they open: their read tells the
+// passkey manager every passkey there is (AU-15), and one read ahead may be
+// from before a passkey was added elsewhere.
+it("starts reading the friends, not the account, when the menu opens, and only once", async () => {
   vi.stubEnv("VITE_ACCOUNTS_ENABLED", "true");
   signIn("a1");
   answers.set("GET /api/friends", friendsPage("あき"));
@@ -1461,11 +1464,13 @@ it("starts reading the friends and the account when the menu opens, and only onc
   start("map", "/");
   await mapReady();
   fireEvent.click(within(shown()).getByRole("button", { name: "メニュー" }));
-  await waitFor(() =>
-    expect(requests).toEqual(
-      expect.arrayContaining(["GET /api/friends", "GET /api/account"]),
-    ),
-  );
+  await waitFor(() => expect(requests).toContain("GET /api/friends"));
+  for (const link of within(shown()).getAllByRole("link", {
+    name: "アカウント",
+  }))
+    fireEvent.pointerDown(link);
+  await act(async () => {});
+  expect(requests).not.toContain("GET /api/account");
   await follow("フレンド");
   await waitFor(() => expect(route()).toBe("friends"));
   await within(shown()).findByText("あき");

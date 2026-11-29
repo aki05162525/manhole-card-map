@@ -32,6 +32,9 @@ type Entry = {
   // own read instead of asking again.
   ahead?: boolean;
   pending?: Promise<unknown>;
+  // Writes that changed the kept read (`amend`): a read begun before one
+  // may not show it, and is not kept over it.
+  writes?: number;
 };
 const entries = new Map<string, Entry>();
 // A read ahead refused as a recovery's session's (403 `recovery_session`),
@@ -80,11 +83,13 @@ function shared<T>({ path, read }: PrivateRead<T>, ahead: boolean) {
       if (!read(value)) throw new InvalidAnswer(path);
       return value;
     });
+  const writes = found.writes;
   const pending = api(path, { read }).then((value) => {
     const now = signedInAs();
     if (now === null) throw new ApiError(401, "unauthorized");
     if (now !== found.mark) throw new UserChanged(true);
     // Kept in the entry it began with: one replaced since is read no more.
+    if (found.writes !== writes) return value;
     found.value = value;
     found.ahead = ahead;
     found.at = Date.now();
@@ -148,6 +153,7 @@ function readOnce<T>(
  * answered, only while the screen `view` still holds that owner, not only
  * its mark (`holds`, checked here as the read is changed): false once it
  * does not, and the answer is not the screen's to show or hand on either.
+ * A read of `path` begun before is not kept over the change.
  */
 export function amend<T>(
   view: Pick<PrivateApi, "holds">,
@@ -157,8 +163,9 @@ export function amend<T>(
 ) {
   if (!view.holds(owner)) return false;
   const found = entry(path);
-  if (found?.mark === owner.mark && read(found.value))
-    found.value = change(found.value);
+  if (found?.mark !== owner.mark) return true;
+  found.writes = (found.writes ?? 0) + 1;
+  if (read(found.value)) found.value = change(found.value);
   return true;
 }
 /**

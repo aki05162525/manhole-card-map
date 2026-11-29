@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountRead } from "../contract/private-api";
 import { usePrivateApi, type Operation, type PrivateApi } from "./account-api";
 import {
+  amend,
   forgetRefusedAhead,
   readAhead,
   readPrivate,
@@ -153,6 +154,33 @@ it("joins a read ahead still on its way, and has shown it by then", async () => 
   expect(fetch).toHaveBeenCalledTimes(1);
   await readPrivate(session.operation(), accountRead, entering);
   expect(fetch).toHaveBeenCalledTimes(2);
+  await leave();
+});
+
+// A write changed the kept read while a read begun before it was on its
+// way: that answer may not show the write, and is not kept over it.
+it("keeps no read begun before a write over what the write changed", async () => {
+  answerPage();
+  readAhead(accountRead);
+  await answered();
+  let answer!: () => void;
+  vi.mocked(fetch).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        answer = () => resolve(Response.json(page));
+      }),
+  );
+  const { session, leave } = await screen();
+  const read = readPrivate(session.operation(), accountRead, { fresh: true });
+  await answered();
+  const renamed = { ...page.profile, displayName: "はなこ" };
+  amend(session, session.owner, accountRead, (kept) => ({
+    ...kept,
+    profile: renamed,
+  }));
+  answer();
+  expect(await read).toEqual(page);
+  expect(remembered(accountRead)).toEqual({ ...page, profile: renamed });
   await leave();
 });
 
