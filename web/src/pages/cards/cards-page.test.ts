@@ -7,6 +7,7 @@ import { CardsPage } from "./cards-page";
 const state = vi.hoisted(() => ({
   data: null as Data | null,
   error: "",
+  action: "再試行",
   fixture: false,
 }));
 vi.mock(import("../../features/card-data/use-catalog-data"), () => ({
@@ -20,7 +21,7 @@ it("shows loading and a retryable failure instead of an empty catalog", () => {
   const html = renderToStaticMarkup(createElement(CardsPage));
   expect(html).toContain(state.error);
   expect(html).toContain('class="data-error-banner"');
-  expect(html).toContain("再読み込み");
+  expect(html).toContain("再試行");
   expect(html).not.toContain("0枚");
   state.error = "";
 });

@@ -9,8 +9,9 @@ type Shown = CatalogOverview["other"];
  * (`/pref/<slug>/`) led by dots to its count. The build writes the same into
  * `cards.html` for a reader without the script (`static-catalog.tsx`), and a
  * search engine finds the lists from the page as drawn. `onOpen` opens a
- * prefecture in place on a plain click; with a modifier, as for another tab,
- * the link is the browser's.
+ * prefecture in place on a plain click, told the link clicked; with a
+ * modifier, as for another tab, or without `onOpen`, the link is the
+ * browser's.
  */
 export function CatalogRegions({
   overview,
@@ -19,7 +20,7 @@ export function CatalogRegions({
 }: {
   overview: CatalogOverview;
   headingRef?: RefObject<HTMLHeadingElement | null> | undefined;
-  onOpen?: ((pref: string) => void) | undefined;
+  onOpen?: ((pref: string, link: HTMLAnchorElement) => void) | undefined;
 }) {
   const link = (pref: Shown) => (
     <a
@@ -29,7 +30,7 @@ export function CatalogRegions({
       href={catalogUrl({ pref: pref.code, q: "", page: 1, card: null })}
       onClick={
         onOpen &&
-        ((event: MouseEvent) => {
+        ((event: MouseEvent<HTMLAnchorElement>) => {
           if (
             event.button !== 0 ||
             event.metaKey ||
@@ -39,7 +40,7 @@ export function CatalogRegions({
           )
             return;
           event.preventDefault();
-          onOpen(pref.code);
+          onOpen(pref.code, event.currentTarget);
         })
       }
     >

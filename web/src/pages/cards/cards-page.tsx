@@ -41,20 +41,25 @@ export function CardsPage({
   summary?: CatalogSummary | undefined;
   onPrefecture?: OnPrefecture | undefined;
 }) {
-  const { data, error, fixture, reload } = useCatalogData();
+  const { data, error, action, fixture, reload } = useCatalogData();
+  // Under a failure the summary still shows the contents, whose links open
+  // each prefecture's own page.
+  const failed = Boolean(error);
   return (
     <CatalogFrame>
       {fixture && <FixtureNotice />}
-      {error ? (
+      {failed && (
         <div className="catalog-data-error">
-          <DataErrorBanner message={error} onReload={reload} />
+          <DataErrorBanner message={error} action={action} onReload={reload} />
         </div>
-      ) : data || summary ? (
+      )}
+      {data || summary ? (
         import.meta.env.VITE_ACCOUNTS_ENABLED === "true" ? (
           <RecordsBoundary ready={data !== null} aliases={data?.cardAliases}>
             <CatalogContent
               data={data}
               summary={summary}
+              failed={failed}
               onPrefecture={onPrefecture}
             />
           </RecordsBoundary>
@@ -62,11 +67,12 @@ export function CardsPage({
           <CatalogContent
             data={data}
             summary={summary}
+            failed={failed}
             onPrefecture={onPrefecture}
           />
         )
       ) : (
-        <CatalogLoading />
+        !failed && <CatalogLoading />
       )}
     </CatalogFrame>
   );
@@ -84,14 +90,19 @@ function CatalogLoading() {
   );
 }
 
-/** Until the data arrives, the summary counts the regions and the results wait. */
+/**
+ * Until the data arrives, the summary counts the regions and the results
+ * wait; once it has `failed`, they wait no more.
+ */
 function CatalogContent({
   data,
   summary,
+  failed,
   onPrefecture,
 }: {
   data: Data | null;
   summary: CatalogSummary | undefined;
+  failed: boolean;
   onPrefecture: OnPrefecture | undefined;
 }) {
   const catalog = useMemo(() => data && createCardCatalog(data), [data]);
@@ -158,11 +169,16 @@ function CatalogContent({
     navigate({ ...state, pref, page: 1, card: null });
     document.documentElement.scrollTop = 0;
   };
+  // A page chosen is read from its heading: the results', or the page's own
+  // while the results wait for the data, or as the contents have none. The
+  // focus goes there only from where the choice left it: the control
+  // chosen, or nowhere once that control has gone with the page before.
+  const pageHeading = useRef<HTMLHeadingElement>(null);
   const pendingFocus = useRef<{
-    pref: string;
-    trigger: HTMLButtonElement;
+    pref: string | null;
+    trigger: HTMLElement;
   } | null>(null);
-  const choosePref = (pref: string, trigger: HTMLButtonElement) => {
+  const choosePref = (pref: string | null, trigger: HTMLElement) => {
     if (pref === state.pref && state.page === 1 && catalog) {
       resultsHeading.current?.focus();
       return;
@@ -171,17 +187,26 @@ function CatalogContent({
     open(pref);
   };
   useLayoutEffect(() => {
-    const focusRequest = pendingFocus.current;
-    if (!focusRequest) return;
-    if (state.pref === focusRequest.pref && !catalog) return;
-    if (
-      state.pref === focusRequest.pref &&
-      document.activeElement === focusRequest.trigger
-    ) {
+    const request = pendingFocus.current;
+    if (!request) return;
+    const focused = document.activeElement;
+    const left =
+      focused === request.trigger ||
+      (!request.trigger.isConnected && (!focused || focused === document.body));
+    if (state.pref !== request.pref || !left) {
+      pendingFocus.current = null;
+    } else if (opened && catalog) {
       resultsHeading.current?.focus();
+      pendingFocus.current = null;
+    } else if (!opened) {
+      pageHeading.current?.focus();
+      pendingFocus.current = null;
+    } else if (!request.trigger.isConnected && pageHeading.current) {
+      // Held by the page's heading, which hands it to the results.
+      pageHeading.current.focus();
+      request.trigger = pageHeading.current;
     }
-    pendingFocus.current = null;
-  }, [catalog, resultsHeading, state.pref, state.page]);
+  }, [catalog, opened, resultsHeading, state.pref, state.page]);
   const regionPicker = opened && (
     <div className="catalog-pref-select">
       <label className="catalog-sr-only" htmlFor="catalog-pref">
@@ -214,7 +239,7 @@ function CatalogContent({
           <button
             type="button"
             aria-current={state.pref ? undefined : "true"}
-            onClick={() => open(null)}
+            onClick={(event) => choosePref(null, event.currentTarget)}
           >
             全国
           </button>
@@ -278,7 +303,7 @@ function CatalogContent({
           )}
           {state.pref ? (
             <div className="catalog-pref-heading">
-              <h1>
+              <h1 ref={pageHeading} tabIndex={-1}>
                 {selectedPref?.name}
                 <span className="catalog-sr-only">
                   {PREFECTURE_HEADING_REST}
@@ -287,7 +312,9 @@ function CatalogContent({
               {regionPicker}
             </div>
           ) : (
-            <h1>マンホールカード一覧</h1>
+            <h1 ref={pageHeading} tabIndex={-1}>
+              マンホールカード一覧
+            </h1>
           )}
           {/* The page's whole count, with the stamps among them: what a
               search or a filter leaves is the results' to say. */}
@@ -362,7 +389,7 @@ function CatalogContent({
           <CatalogRegions
             overview={overview}
             headingRef={resultsHeading}
-            onOpen={open}
+            onOpen={failed ? undefined : choosePref}
           />
         ) : null}
 
@@ -382,7 +409,8 @@ function CatalogContent({
           </p>
         )}
         {!catalog
-          ? (state.card || state.pref || state.q) && <CatalogLoading />
+          ? !failed &&
+            (state.card || state.pref || state.q) && <CatalogLoading />
           : (state.pref || state.q || recordFiltered) && (
               <CatalogResults
                 catalog={catalog}

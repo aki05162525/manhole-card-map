@@ -49,6 +49,9 @@ export const fixtureBuild = import.meta.env.MODE === "fixture";
  */
 export type Failure = "failed" | "gone";
 class Gone extends Error {}
+/** How a load given up with `error` failed. */
+export const failureOf = (error: unknown): Failure =>
+  error instanceof Gone ? "gone" : "failed";
 
 // A real build's files cannot be of two generations: the URL names the
 // generation. Under the plain URLs of fixture and dev, where the data can be
@@ -156,7 +159,7 @@ function files<K extends keyof Files>(kind: K) {
       (error: unknown) => {
         // Dropped for the same file asked again: that one tells.
         if (entries.get(name) !== entry) return;
-        entry.failed = error instanceof Gone ? "gone" : "failed";
+        entry.failed = failureOf(error);
         failures.add(name);
         changed();
       },

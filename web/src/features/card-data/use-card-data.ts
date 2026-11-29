@@ -15,9 +15,8 @@ import {
   searchFailed,
   sharedPins,
   subscribeData,
-  type Failure,
 } from "./card-data";
-import { reloadPage } from "../../shared/browser/reload-page";
+import { recovery } from "./recovery";
 import {
   diagnosticsEnabled,
   metrics,
@@ -69,7 +68,8 @@ export function useCardData(wanted: boolean) {
     };
   }, [wanted]);
 
-  return { pins, error, fixture: fixtureBuild };
+  // Pins that came another way (the catalog's whole data) mend the failure.
+  return { pins, error: pins ? "" : error, fixture: fixtureBuild };
 }
 
 /**
@@ -110,29 +110,6 @@ export function useMapPins(
 ): MapPins | null {
   useDataRevision();
   return full ?? (shards ? placesPinsRead(shards) : null);
-}
-
-/**
- * What to say of a file that could not be read, and the way out. A failed
- * request is asked again. A file that is gone belongs to a generation the
- * server has replaced: the page opens again at its URL, which keeps the
- * chosen card, and reads the generation served now.
- */
-function recovery(failure: Failure | undefined, retry: () => void) {
-  return failure === "gone"
-    ? {
-        error:
-          "カード情報が更新されました。再読み込みして最新の情報を表示してください。",
-        action: "再読み込み",
-        retry: reloadPage,
-      }
-    : failure
-      ? {
-          error: "カード情報を読み込めませんでした。通信を確認してください。",
-          action: "再試行",
-          retry,
-        }
-      : { error: "", action: "再試行", retry };
 }
 
 /**

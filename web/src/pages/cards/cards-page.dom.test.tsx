@@ -74,7 +74,14 @@ vi.mock("../../domain/card-catalog", { spy: true });
 // jsdom cannot leave the document; the old-URL redirect is observed instead.
 vi.mock("../../shared/browser/app-history", { spy: true });
 // `waiting` holds the data back until `arrive()`, as the network does.
-const loading = vi.hoisted(() => ({ waiting: false, arrive: () => {} }));
+// `error` and `action` stand for a failed load, `reload` for its way out.
+const loading = vi.hoisted(() => ({
+  waiting: false,
+  arrive: () => {},
+  error: "",
+  action: "再試行",
+  reload: () => {},
+}));
 vi.mock("../../features/card-data/use-catalog-data", async () => {
   const { useState } = await import("react");
   return {
@@ -83,9 +90,10 @@ vi.mock("../../features/card-data/use-catalog-data", async () => {
       loading.arrive = () => setReady(true);
       return {
         data: ready ? data : null,
-        error: "",
+        error: loading.error,
+        action: loading.action,
         fixture: false,
-        reload() {},
+        reload: loading.reload,
       };
     },
   };
@@ -95,6 +103,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(replaceDocument).mockImplementation(() => {});
   loading.waiting = false;
+  loading.error = "";
 });
 afterEach(() => {
   cleanup();
@@ -817,4 +826,89 @@ it("does not name its prefecture while another screen is shown", () => {
   // On the way back the head is the list's again.
   rerender(page(true));
   expect(shown.mock.calls).toEqual([["01"]]);
+});
+
+it.each([
+  ["再読み込み", "カード情報が更新されました。"],
+  ["再試行", "カード情報を読み込めませんでした。"],
+])(
+  "keeps the contents under a failure (%s), each prefecture a link to its own page",
+  (action, error) => {
+    loading.waiting = true;
+    loading.error = error;
+    loading.action = action;
+    loading.reload = vi.fn();
+    render(<CardsPage summary={builtSummary(data)} />);
+    const alert = within(screen.getByRole("alert"));
+    expect(alert.getByText(error)).toBeTruthy();
+    fireEvent.click(alert.getByRole("button", { name: action }));
+    expect(loading.reload).toHaveBeenCalledOnce();
+    // The page of the prefecture is served with the data of its generation.
+    const tokyo = screen.getByRole("link", { name: /東京都.*1.*枚/ });
+    expect(tokyo.getAttribute("href")).toBe("/pref/tokyo/");
+    expect(fireEvent.click(tokyo)).toBe(true);
+    expect(where()).toBe("/cards");
+    expect(loadingStatus()).toBeNull();
+  },
+);
+
+it("without the summary, says only that the data could not be read", () => {
+  loading.waiting = true;
+  loading.error = "カード情報を読み込めませんでした。";
+  render(<CardsPage />);
+  expect(screen.getByRole("alert").textContent).toContain(loading.error);
+  expect(screen.queryByRole("region", { name: "地域から選ぶ" })).toBeNull();
+  expect(loadingStatus()).toBeNull();
+});
+
+/** The heading the results of a prefecture or search are read from. */
+const resultsHeading = () => results().getByRole("heading", { level: 2 });
+
+it("focuses the prefecture's results when its link of the contents goes away", () => {
+  render(<CardsPage />);
+  const tokyo = screen.getByRole("link", { name: /東京都.*1.*枚/ });
+  tokyo.focus();
+  fireEvent.click(tokyo);
+  expect(tokyo.isConnected).toBe(false);
+  expect(document.activeElement).toBe(resultsHeading());
+  expect(document.activeElement?.textContent).toContain("東京都");
+});
+
+it("before the data, focuses the prefecture's heading, then its results as they come", () => {
+  loading.waiting = true;
+  render(<CardsPage summary={builtSummary(data)} />);
+  const tokyo = screen.getByRole("link", { name: /東京都.*1.*枚/ });
+  tokyo.focus();
+  fireEvent.click(tokyo);
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { level: 1, name: /^東京都/ }),
+  );
+  arrive();
+  expect(document.activeElement).toBe(resultsHeading());
+});
+
+it("leaves the focus where the visitor has moved it while the data was on its way", () => {
+  loading.waiting = true;
+  render(<CardsPage summary={builtSummary(data)} />);
+  const tokyo = screen.getByRole("link", { name: /東京都.*1.*枚/ });
+  tokyo.focus();
+  fireEvent.click(tokyo);
+  const search = screen.getByRole("searchbox");
+  search.focus();
+  arrive();
+  expect(document.activeElement).toBe(search);
+});
+
+it("focuses the page's heading when the index goes back to the whole country", () => {
+  window.history.replaceState({}, "", "/pref/hokkaido/");
+  render(<CardsPage />);
+  const national = within(
+    screen.getByRole("navigation", { name: "地域の見出し" }),
+  ).getByRole("button", { name: "全国" });
+  national.focus();
+  fireEvent.click(national);
+  expect(where()).toBe("/cards");
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { level: 1, name: "マンホールカード一覧" }),
+  );
 });
