@@ -1550,6 +1550,42 @@ it.each<[string, () => void, object, () => void]>([
   },
 );
 
+it("still draws a background read after a save is refused, without telling the manager", async () => {
+  const api = signals();
+  settingsRoutes();
+  render(<AccountPage />);
+  await screen.findByLabelText("表示名");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  cleanup();
+  api.signalAllAcceptedCredentials.mockClear();
+
+  const behind = deferred<Reply>();
+  readsHeld(behind.promise, () => new Promise<Reply>(() => {}));
+  routes["PATCH /api/me"] = {
+    status: 400,
+    body: { error: "invalid_display_name" },
+  };
+  render(<AccountPage />);
+  fireEvent.change(screen.getByLabelText("表示名"), {
+    target: { value: "   " },
+  });
+  fireEvent.change(screen.getByLabelText("表示名"), {
+    target: { value: "bad" },
+  });
+  fireEvent.click(button("変更する"));
+  await waitFor(() =>
+    expect(screen.getByLabelText("表示名").getAttribute("aria-invalid")).toBe(
+      "true",
+    ),
+  );
+  behind.resolve({
+    body: { profile, passkeys: passkeys.passkeys.slice(0, 1) },
+  });
+  await settle();
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(api.signalAllAcceptedCredentials).not.toHaveBeenCalled();
+});
+
 it("sends no read once the settings are left while an earlier read is awaited", async () => {
   settingsRoutes();
   render(<AccountPage />);
