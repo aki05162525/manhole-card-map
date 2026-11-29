@@ -531,6 +531,25 @@ test.each([
     "/: content-security-policy",
   );
 });
+test("rejects a second policy even when _headers and the response match", async () => {
+  const extra = ", script-src 'none'; default-src 'none'";
+  const broken = (await readFile(join(dist, "_headers"), "utf8")).replace(
+    /^( {2}Content-Security-Policy: .+)$/m,
+    `$1${extra}`,
+  );
+  await writeFile(join(dist, "_headers"), broken);
+  await expect(checkDeploy(dist)).rejects.toThrow("CSP");
+  const fetchSite = site();
+  const matching = async (input: URL | RequestInfo, init?: RequestInit) => {
+    const response = await fetchSite(input, init);
+    const served = response.headers.get("content-security-policy");
+    if (new URL(requestUrl(input)).pathname !== "/" || !served) return response;
+    const headers = new Headers(response.headers);
+    headers.set("content-security-policy", `${served}${extra}`);
+    return new Response(response.body, { status: response.status, headers });
+  };
+  await expect(smokeDeploy(env(), matching)).rejects.toThrow("CSP");
+});
 test("the smoke script loads without its neighbours", async () => {
   const alone = join(dist, "smoke-deploy.mjs");
   await copyFile("scripts/deploy/smoke-deploy.mjs", alone);

@@ -377,7 +377,7 @@ export function checkFirstPaint(html, { headers } = {}) {
     // Every policy the response carries has to allow them.
     if (/^\s*!\s*Content-Security-Policy/im.test(headers))
       throw new Error("_headers: a detached CSP is served beside the other");
-    const policies = cspFor(headers, "/").split(/,\s*(?=default-src)/);
+    const policies = cspFor(headers, "/").split(",");
     for (const policy of policies)
       for (const kind of ["script", "style"]) {
         const sources = policy.match(new RegExp(`${kind}-src ([^;]+)`))?.[1];

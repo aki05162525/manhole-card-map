@@ -80,6 +80,8 @@ export async function smokeDeploy(env = process.env, request = fetch) {
     "/",
   );
   if (!mapPolicy) throw new Error("_headers: no CSP for /");
+  if (mapPolicy.includes(","))
+    throw new Error("_headers: expected one CSP for /");
   for (const [path, status] of [
     ["/", 200],
     // Workers Static Assets serves HTML at the extensionless path.
