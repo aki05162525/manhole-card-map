@@ -20,7 +20,9 @@ export function MapLayers({
   const runtime = useRef<ReturnType<typeof createMapRuntime> | null>(null);
   // Hidden behind another screen, the map takes no data and stops its
   // camera, and its adapter ignores late calls, so it draws and fetches
-  // nothing more; the latest data applies when it is shown again. Its
+  // nothing more. It is not handed over nor recoloured meanwhile: the
+  // latest data, scheme and opening camera apply when it is shown again,
+  // and the repaint below brings the frame that hands it over. Its
   // container keeps its size meanwhile (`app/`).
   const active = useScreenActive();
   const shown = useRef(active);

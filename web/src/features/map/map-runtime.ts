@@ -375,8 +375,12 @@ export function createMapRuntime(
         map.queryRenderedFeatures({ layers: POINTS }).length > 0
       );
     };
+    // Behind another screen the map is not handed over: the props it would
+    // open at are not synced meanwhile. Shown again, it is repainted (map-
+    // layers), and the next frame opens it at the latest ones.
     const ready = (event: { type: string }) => {
-      if (initialized || disposed || !map.isSourceLoaded(SOURCE)) return;
+      if (initialized || disposed || hidden || !map.isSourceLoaded(SOURCE))
+        return;
       if (event.type !== "idle" && !pinsDrawn()) return;
       initialized = true;
       stopReady();
@@ -425,10 +429,29 @@ export function createMapRuntime(
     map.on("idle", ready);
     map.on("render", ready);
     cleanup.push(stopReady);
+    const retheme = (next: boolean) => {
+      dark = next;
+      repaint();
+      repaintMapResources(map, dark);
+      levelKey = "";
+      applyLevel();
+    };
+    // A scheme changed behind another screen is painted, pins included, once
+    // the map is shown and synced again.
+    let themeStale = false;
     let previous: CardMapProps | undefined;
     sync = (props) => {
       if (disposed) return;
-      if (!previous || previous.pins !== props.pins)
+      let recolored = false;
+      if (themeStale && !hidden) {
+        themeStale = false;
+        const next = systemDark();
+        if (next !== dark) {
+          retheme(next);
+          recolored = true;
+        }
+      }
+      if (!previous || previous.pins !== props.pins || recolored)
         setSourceData(map, SOURCE, pinsGeoJSON(props.pins, dark));
       if (!previous || previous.selectedPins !== props.selectedPins) {
         if (
@@ -441,7 +464,8 @@ export function createMapRuntime(
         )
           setSourceData(map, SELECTED, pinsGeoJSON(props.selectedPins, dark));
         else adapter.select(props.selectedPins);
-      }
+      } else if (recolored)
+        setSourceData(map, SELECTED, pinsGeoJSON(props.selectedPins, dark));
       if (countSource !== props.countPinsSource) {
         countSource = props.countPinsSource;
         counts = countPins(countSource);
@@ -463,12 +487,12 @@ export function createMapRuntime(
     };
 
     const stopTheme = watchMapTheme((next) => {
+      if (hidden) {
+        themeStale = true;
+        return;
+      }
       if (next === dark) return;
-      dark = next;
-      repaint();
-      repaintMapResources(map, dark);
-      levelKey = "";
-      applyLevel();
+      retheme(next);
       setSourceData(map, SOURCE, pinsGeoJSON(callbacks.current.pins, dark));
       setSourceData(
         map,
