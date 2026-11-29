@@ -17,7 +17,12 @@ import {
   type Operation,
 } from "../../session/account-api";
 import type { Owner } from "../../session/session-guard";
-import { amend, readPrivate, remembered } from "../../session/private-reads";
+import {
+  amend,
+  outdate,
+  readPrivate,
+  remembered,
+} from "../../session/private-reads";
 import { Delayed } from "../../shared/ui/delayed";
 import { ConfirmDialog } from "../../shared/ui/confirm-dialog";
 import { friendError, friendDate } from "../../features/friends/friends-api";
@@ -116,6 +121,9 @@ function Friends() {
       return kept && { ...kept, owner: session.owner };
     },
   );
+  // The writes this screen has made (`replace`, `change`): a read begun
+  // before one may not show it, and draws nothing over it.
+  const writes = useRef(0);
   const loginLink = useRef<HTMLAnchorElement>(null);
   const focusLogin = useRef(false);
   // Asked as the owner of the lists pressed in, once the cookies still
@@ -141,8 +149,9 @@ function Friends() {
     operation: Operation = session.operation(),
     { fresh = true } = {},
   ) => {
+    const begun = writes.current;
     const page = await readPrivate(operation, friendsRead, { fresh });
-    if (session.holds(operation.owner))
+    if (begun === writes.current && session.holds(operation.owner))
       setData({ ...page, owner: operation.owner });
   };
   const fail = (cause: unknown) => {
@@ -167,8 +176,6 @@ function Friends() {
     () => void load(session.operation(), { fresh: false }).catch(fail),
   );
   useEffect(() => {
-    // The initial read updates state only after its promise settles.
-    // oxlint-disable-next-line react/set-state-in-effect
     start();
   }, []);
   async function run(action: () => Promise<void>) {
@@ -193,6 +200,7 @@ function Friends() {
     const { owner } = operation;
     // A return to this screen draws the kept read first: the new link.
     if (amend(session, owner, friendsRead, (page) => ({ ...page, invite }))) {
+      writes.current += 1;
       setData((previous) =>
         previous && previous.owner === owner
           ? { ...previous, invite }
@@ -204,8 +212,10 @@ function Friends() {
   async function change(path: string, method: string) {
     const operation = session.operation();
     await operation.api(path, { method });
-    // Remove stale private rows even if the subsequent refresh fails.
-    if (session.holds(operation.owner)) {
+    // The lists from before go, here and in what a return draws, even if
+    // the read after the write fails: that failure is what is told.
+    if (outdate(session, operation.owner, friendsRead)) {
+      writes.current += 1;
       setData(null);
       setConfirmation(null);
     }

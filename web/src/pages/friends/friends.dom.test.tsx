@@ -1060,3 +1060,84 @@ it.each<[string, { displayName: string; self?: boolean }]>([
     }
   },
 );
+
+// After a change, the lists are read again. A read begun before the change
+// (the one of entering the screen again) answers in between: it may not
+// show the change, so its lists are not drawn, and the failed read after
+// the change is what the screen tells.
+it("tells a failed read after a change instead of drawing a read begun before it", async () => {
+  document.cookie = "signed_in=1; Path=/";
+  const first = render(<FriendsPage />);
+  await screen.findByText("たろう");
+  first.unmount();
+  const answer = holdNext({ body: page });
+  render(<FriendsPage />);
+  replies["GET /api/friends"] = { status: 500 };
+  fireEvent.click(screen.getByRole("button", { name: "承認" }));
+  await waitFor(() =>
+    expect(sent("POST /api/friend-requests/r1/accept")).toHaveLength(1),
+  );
+  await answer();
+  await waitFor(() => expect(sent("GET /api/friends")).toHaveLength(3));
+  await screen.findByText("フレンド情報を読み込めませんでした。");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "通信を確認してやり直してください。",
+  );
+  expect(screen.queryByText("たろう")).toBeNull();
+});
+// The change was made but its lists could not be read: a return draws
+// nothing of the lists from before it, and reads them.
+it("draws none of the lists from before a change on a return after its read failed", async () => {
+  document.cookie = "signed_in=1; Path=/";
+  const first = render(<FriendsPage />);
+  const accept = await screen.findByRole("button", { name: "承認" });
+  replies["GET /api/friends"] = { status: 500 };
+  fireEvent.click(accept);
+  await screen.findByText("フレンド情報を読み込めませんでした。");
+  first.unmount();
+  delete replies["GET /api/friends"];
+  page = {
+    ...page,
+    friends: [
+      ...page.friends,
+      { userId: "r1", displayName: "たろう", count: 0, since: 0 },
+    ],
+    requests: [],
+  };
+  render(<FriendsPage />);
+  expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
+  expect(screen.queryByText("はな")).toBeNull();
+  await screen.findByText("たろう");
+  expect(screen.queryByRole("button", { name: "承認" })).toBeNull();
+});
+// The link was made again while a read begun before it was on its way:
+// that read's old link replaces the new one neither on the screen nor in
+// what a return draws.
+it("keeps the new invitation link when a read begun before it answers late", async () => {
+  document.cookie = "signed_in=1; Path=/";
+  const replaced = inviteUrl.replace(token, "B".repeat(22));
+  replies["POST /api/invite"] = { body: { url: replaced } };
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  const first = render(<FriendsPage />);
+  await screen.findByText("はな");
+  first.unmount();
+  const answer = holdNext({ body: page });
+  page = { ...page, invite: { url: replaced } };
+  const second = render(<FriendsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "リンクを作り直す" }));
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "作り直す" }));
+  await waitFor(() => expect(dialog.open).toBe(false));
+  await answer();
+  fireEvent.click(screen.getByRole("button", { name: "招待リンクをコピー" }));
+  expect(writeText).toHaveBeenLastCalledWith(replaced);
+  second.unmount();
+  holdNext({ body: page });
+  render(<FriendsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "招待リンクをコピー" }));
+  expect(writeText).toHaveBeenLastCalledWith(replaced);
+});
