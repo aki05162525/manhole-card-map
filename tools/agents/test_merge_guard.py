@@ -277,6 +277,39 @@ class MergeGuardTests(unittest.TestCase):
         self.assertEqual(r.gh_calls(), [])
         (reason,) = r.check(ours, '--merge')
         self.assertIn('web/.oxlintrc.json', reason)
+        # Uppercase scheme and percent-encoded owner must still be matched like gh's url.Parse.
+        encoded_owner = f'%{ord(r.base.name[0]):02X}{r.base.name[1:]}'
+        encoded_ours = f'HTTPS://github.com/{encoded_owner}/origin/pull/367'
+        r.prs[encoded_ours] = r.prs['367']
+        r.prs_file.write_text(json.dumps(r.prs))
+        (reason,) = r.check(encoded_ours, '--merge')
+        self.assertIn('web/.oxlintrc.json', reason)
+
+    def test_a_check_passing_deadline_after_last_subprocess_still_refuses(self):
+        now = 0.0
+
+        def fake_monotonic():
+            return now
+
+        def fake_lint_changes(_repo, _head, _base):
+            nonlocal now
+            now = 26.0
+            return []
+
+        def fake_run(command, _cwd):
+            if command[:2] == ['git', 'rev-parse']:
+                return '/repo'
+            if command[:3] == ['git', 'remote', 'get-url']:
+                return 'git@github.com:org/project.git'
+            if command[:3] == ['gh', 'pr', 'view']:
+                return json.dumps({'number': 7, 'headRefOid': 'a' * 40, 'baseRefName': 'main'})
+            return ''
+
+        with mock.patch.object(guard.time, 'monotonic', side_effect=fake_monotonic), \
+                mock.patch.object(guard, 'run', side_effect=fake_run), \
+                mock.patch.object(guard, 'lint_changes', side_effect=fake_lint_changes):
+            (reason,) = guard.check(['7'], '.', deadline=25.0)
+        self.assertIn('確認ができない', reason)
 
     def test_a_check_that_outlasts_the_deadline_refuses_the_merge(self):
         r = self.repos
@@ -322,6 +355,8 @@ class SameRepositoryTests(unittest.TestCase):
             with self.subTest(origin=origin):
                 self.assertTrue(guard.same_repository('owner/repo', origin))
                 self.assertTrue(guard.same_repository('github.com/owner/repo', origin))
+                self.assertTrue(guard.same_repository('%6Fwner/repo', origin))
+                self.assertFalse(guard.same_repository('ghe.example/owner/repo', origin))
                 self.assertFalse(guard.same_repository('owner/other', origin))
 
 

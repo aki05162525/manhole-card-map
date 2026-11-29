@@ -23,6 +23,7 @@ import json
 import re
 import subprocess
 import time
+from urllib.parse import unquote, urlsplit
 
 # Config files of the tools the CI lint and typecheck jobs run.
 LINT_PATHS = ['web/.oxlintrc.json', 'web/.stylelintrc.json', 'web/.oxfmtrc.json', 'web/knip.json',
@@ -41,8 +42,7 @@ IMPORT = re.compile(r'''(?:\bfrom|\bimport\s*\(?|\brequire\s*\()\s*["']([^"'.][^
 # Seconds every check of one hook call may take together; the hook itself is
 # killed at 30 (.claude/settings.json, .codex/hooks.json), which lets the call run.
 BUDGET = 25
-# `gh pr merge` accepts a pull request URL; it names the repository too.
-PR_URL = re.compile(r'https?://([^/\s]+/[^/\s]+/[^/\s]+)/pull/\d+(?:[/?#]\S*)?')
+SCP_REMOTE = re.compile(r'^(?:[^/@:\s]+@)?([^/:\s]+):(.+)$')
 
 MERGE_VALUE_OPTIONS = {'-R', '--repo', '--match-head-commit', '-b', '--body', '-F', '--body-file',
                        '-t', '--subject', '-A', '--author-email'}
@@ -95,12 +95,51 @@ def run(command, cwd):
     return result.stdout.strip()
 
 
+def parse_repository(text):
+    """Return (host_or_none, 'owner/name') normalized for comparison, matching gh's URL parsing."""
+    raw = text.strip().rstrip('/')
+    host = None
+    if '://' in raw:
+        parts = urlsplit(raw)
+        host = (parts.hostname or '').lower() or None
+        path = unquote(parts.path)
+    elif not raw.startswith('/') and (scp := SCP_REMOTE.fullmatch(raw)):
+        host = scp.group(1).lower()
+        path = unquote(scp.group(2))
+    else:
+        path = unquote(raw)
+    path = re.sub(r'\.git$', '', path.strip('/'))
+    segments = [s for s in path.split('/') if s]
+    if host is None and not raw.startswith('/') and len(segments) == 3:
+        host = segments[0].lower()
+        segments = segments[1:]
+    if len(segments) < 2:
+        return host, ''
+    return host, '/'.join(segments[-2:]).lower()
+
+
+def pr_url_repository(selector):
+    """If selector is an http(s) pull-request URL, return 'host/owner/name', else None."""
+    if not selector or '://' not in selector:
+        return None
+    parts = urlsplit(selector.strip())
+    if parts.scheme.lower() not in ('http', 'https') or not parts.hostname:
+        return None
+    segments = [s for s in unquote(parts.path).split('/') if s]
+    if len(segments) >= 4 and segments[2] == 'pull' and segments[3].isdigit():
+        return f'{parts.hostname.lower()}/{segments[0]}/{segments[1]}'
+    return None
+
+
 def same_repository(selector_repo, origin_url):
     """Whether `-R owner/name` (or a URL, or HOST/OWNER/NAME) names the repository behind origin."""
-    def key(text):
-        text = re.sub(r'\.git$', '', text.strip().rstrip('/'))
-        return '/'.join(re.split(r'[/:]', text)[-2:]).lower()
-    return key(selector_repo) == key(origin_url)
+    s_host, s_repo = parse_repository(selector_repo)
+    o_host, o_repo = parse_repository(origin_url)
+    if not s_repo or s_repo != o_repo:
+        return False
+    if s_host and o_host and s_host != o_host:
+        return False
+    return True
 
 
 def ci_lint_scripts(workflow):
@@ -243,8 +282,7 @@ def _check(args, cwd):
     except DeadlineExceeded as error:
         return [UNREADABLE.format(error=error)]
     # A URL names its repository, as `--repo` does; gh reads the URL's.
-    url = PR_URL.fullmatch(selector or '')
-    target = url.group(1) if url else repo_option
+    target = pr_url_repository(selector) or repo_option
     if target and not same_repository(target, origin):
         return []
     try:
@@ -261,6 +299,8 @@ def _check(args, cwd):
         changes = lint_changes(repo, head, f'refs/remotes/origin/{base}')
     except (RuntimeError, OSError, DeadlineExceeded, ValueError, KeyError, TypeError) as error:
         return [UNREADABLE.format(error=error)]
+    if _deadline is not None and time.monotonic() >= _deadline:
+        return [UNREADABLE.format(error=f'{BUDGET} 秒以内にマージ前の確認が終わらない')]
     if not changes:
         return []
     shown = '、'.join(changes[:5]) + (f' ほか {len(changes) - 5} 件' if len(changes) > 5 else '')
