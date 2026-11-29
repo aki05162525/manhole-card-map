@@ -378,7 +378,7 @@ it("opens the prefecture a navigation link names, not the list as it was left", 
 it("recovers the catalog with its retry button after malformed public data", async () => {
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({}));
   start("catalog", "/cards");
-  fireEvent.click(await screen.findByRole("button", { name: "再読み込み" }));
+  fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
   expect(await screen.findByRole("link", { name: /東京都/ })).toBeTruthy();
 });
 
@@ -396,6 +396,24 @@ it("reads the whole data for the catalog only on the switch to it, and no detail
     "GET /data/pins.json",
     "GET /data/full.json",
   ]);
+});
+
+it("draws the map from the whole data the catalog has read, after the map's pins failed", async () => {
+  const served = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    url === "/data/pins.json"
+      ? new Response(null, { status: 503 })
+      : served(url, init),
+  );
+  start("map", "/");
+  await startMap();
+  await screen.findByText(/地図のピンを読み込めませんでした/);
+  await follow("一覧");
+  await waitFor(() => expect(route()).toBe("catalog"));
+  await screen.findByRole("link", { name: /東京都/ });
+  await follow("地図");
+  await waitFor(() => expect(stage.current?.pinsLoaded).toBe(true));
+  expect(screen.queryByText(/地図のピンを読み込めませんでした/)).toBeNull();
 });
 
 it("draws the map from the whole data the catalog has read, without reading its pins again", async () => {

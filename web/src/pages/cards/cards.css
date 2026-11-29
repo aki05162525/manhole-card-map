@@ -143,7 +143,9 @@
   opacity: 0;
   cursor: pointer;
 }
-.catalog-pref-heading:focus-within {
+/* The select laid over the heading; the heading itself, focused when the
+   page opens, keeps the browser's own ring. */
+.catalog-pref-heading:focus-within:not(:has(h1:focus)) {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }

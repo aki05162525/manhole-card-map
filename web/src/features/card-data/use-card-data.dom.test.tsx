@@ -95,3 +95,14 @@ it.each([
     expect(metrics.errors).toEqual([]);
   },
 );
+
+it("draws the pins once the catalog has read the whole data, after the pins failed", async () => {
+  const answer = load();
+  const { result, rerender } = renderHook(() => useCardData(true));
+  answer.reject(new Error("offline"));
+  await waitFor(() => expect(result.current.error).not.toBe(""));
+  // The catalog of the same document reads `full.json`, which holds them.
+  vi.mocked(loadedPins).mockReturnValue(pins);
+  rerender();
+  expect(result.current).toMatchObject({ pins, error: "" });
+});
