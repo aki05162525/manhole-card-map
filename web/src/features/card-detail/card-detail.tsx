@@ -396,7 +396,7 @@ function CounterItem({
               </p>
             )}
             <UpcomingChanges
-              relation={relation}
+              counter={counter}
               asOf={asOf}
               placeName={placeName}
             />

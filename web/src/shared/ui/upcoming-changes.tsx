@@ -1,6 +1,6 @@
 import { useId } from "react";
+import type { Counter } from "../../domain/card-counters";
 import { upcomingChanges } from "../../domain/upcoming-changes";
-import type { Data } from "../../domain/types";
 import { labels } from "./labels";
 import "./upcoming-changes.css";
 
@@ -9,16 +9,16 @@ import "./upcoming-changes.css";
  * map, the list and the static card pages; nothing here is a choice.
  */
 export function UpcomingChanges({
-  relation,
+  counter,
   asOf,
   placeName,
 }: {
-  relation: Data["relations"][number];
+  counter: Pick<Counter, "relation" | "hours">;
   asOf: string | undefined;
   placeName(id: string): string;
 }) {
   const id = useId();
-  const changes = upcomingChanges(relation, placeName);
+  const changes = upcomingChanges(counter, placeName);
   if (!changes.length) return null;
   return (
     <div className="upcoming-changes">

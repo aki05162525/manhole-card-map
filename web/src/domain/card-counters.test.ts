@@ -175,3 +175,20 @@ it("keeps the source of a repeated relation whichever comes first", () => {
     expect(counters[0].relation.evidence).toEqual(evidence);
   }
 });
+
+it("keeps apart rows that read the same today but plan different changes", () => {
+  // Folding them would drop one row's announced reopening or end.
+  const later = (validFrom: string) => ({
+    upcoming: [{ validFrom, status: "ended" as const, condition: "" }],
+  });
+  const counters = cardCounters(
+    data(
+      [place("a", "役場")],
+      [relation("a", later("2027-01-01")), relation("a", later("2027-04-01"))],
+    ),
+    card,
+  );
+  expect(
+    counters.map((counter) => counter.relation.upcoming?.[0].validFrom),
+  ).toEqual(["2027-01-01", "2027-04-01"]);
+});
