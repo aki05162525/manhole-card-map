@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountPage } from "./account-page";
 import { RecoveryCodes } from "./recovery-codes";
 import { forgetSignedIn, onPageReturn } from "../../session/signed-in";
-import { readAhead } from "../../session/private-reads";
+import { readAhead, remembered } from "../../session/private-reads";
 import { accountRead } from "../../contract/private-api";
 
 // The API takes JSON only: any other body fails the test.
@@ -1384,6 +1384,27 @@ it("tells the manager the passkeys and the name of the account as the settings r
   warn.mockRestore();
 });
 
+// The GETs answer `first` once, then `rest`; every other method is routed.
+function readsHeld(first: Promise<Reply>, rest: () => Reply | Promise<Reply>) {
+  const read = vi.fn<() => Reply | Promise<Reply>>(rest);
+  read.mockImplementationOnce(() => first);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method !== "GET")
+        return serve(
+          method,
+          path,
+          init?.body == null ? undefined : JSON.parse(jsonBody(init.body)),
+        );
+      calls.push("GET " + path);
+      return new Response(JSON.stringify((await read()).body));
+    }),
+  );
+  return read;
+}
+
 it("never tells the manager a list read before a passkey was added", async () => {
   const api = signals();
   settingsRoutes();
@@ -1401,17 +1422,7 @@ it("never tells the manager a list read before a passkey was added", async () =>
       { id: "new", label: "パスキー 3", createdAt: 0, lastUsedAt: null },
     ],
   };
-  const read = vi.fn<() => Reply | Promise<Reply>>(() => ({ body: added }));
-  read.mockImplementationOnce(() => behind.promise);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      if (method !== "GET") return serve(method, path, undefined);
-      calls.push("GET " + path);
-      return new Response(JSON.stringify((await read()).body));
-    }),
-  );
+  const read = readsHeld(behind.promise, () => ({ body: added }));
   routes["POST /api/passkeys/register/options"] = creationOptions;
   routes["POST /api/passkeys/register/verify"] = { body: added.profile };
   render(<AccountPage />);
@@ -1441,6 +1452,140 @@ it("never tells the manager a list read before a passkey was added", async () =>
   ).toHaveLength(3);
 });
 
+// AU-15: a read begun before the settings opened (one read ahead, kept
+// for up to an hour) may lack a passkey added on another device since.
+it.each([
+  ["answered", true],
+  ["still on its way", false],
+])(
+  "never tells the manager the passkeys of a read ahead %s as the settings open",
+  async (_, answered) => {
+    const api = signals();
+    signIn();
+    const ahead = deferred<Reply>();
+    const added = {
+      profile: { ...profile, passkeys: 3 },
+      passkeys: [
+        ...passkeys.passkeys,
+        { id: "new", label: "パスキー 3", createdAt: 0, lastUsedAt: null },
+      ],
+    };
+    const read = readsHeld(ahead.promise, () => ({ body: added }));
+    readAhead(accountRead);
+    const before = { body: { profile, ...passkeys } };
+    if (answered) {
+      ahead.resolve(before);
+      await waitFor(() => expect(remembered(accountRead)).not.toBeNull());
+    }
+    render(<AccountPage />);
+    if (!answered) {
+      await settle();
+      ahead.resolve(before);
+    }
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("list", { name: "パスキー" })).getAllByRole(
+          "listitem",
+        ),
+      ).toHaveLength(3),
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(api.signalAllAcceptedCredentials.mock.calls).toEqual([
+      [{ ...account, allAcceptedCredentialIds: ["p1", "p2", "new"] }],
+    ]);
+  },
+);
+
+// A read begun behind the settings, then a save that it does not show: its
+// late answer leaves the saved value, on screen and for the next entry.
+it.each<[string, () => void, object, () => void]>([
+  [
+    "display name",
+    () => {
+      fireEvent.change(screen.getByLabelText("表示名"), {
+        target: { value: "はなこ" },
+      });
+      fireEvent.click(button("変更する"));
+    },
+    { displayName: "はなこ" },
+    () =>
+      expect(screen.getByLabelText("表示名")).toHaveProperty("value", "はなこ"),
+  ],
+  [
+    "seal",
+    () => {
+      fireEvent.click(screen.getByRole("radio", { name: "蓋" }));
+      fireEvent.click(button("印を変更する"));
+    },
+    { seal: { frame: "cover", ink: "vermilion", char: null } },
+    () =>
+      expect(
+        screen.getByRole<HTMLInputElement>("radio", { name: "蓋" }).checked,
+      ).toBe(true),
+  ],
+])(
+  "keeps the %s saved while a read begun before the save answers late",
+  async (_, save, change, saved) => {
+    settingsRoutes();
+    render(<AccountPage />);
+    await screen.findByLabelText("表示名");
+    cleanup();
+
+    const behind = deferred<Reply>();
+    // The entry after this one draws what was kept and waits on its read.
+    readsHeld(behind.promise, () => new Promise<Reply>(() => {}));
+    routes["PATCH /api/me"] = { body: { ...profile, ...change } };
+    render(<AccountPage />);
+    save();
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toMatch(/変更しました。$/),
+    );
+    behind.resolve({ body: { profile, ...passkeys } });
+    await settle();
+    saved();
+
+    cleanup();
+    render(<AccountPage />);
+    saved();
+  },
+);
+
+it("still draws a background read after a save is refused, without telling the manager", async () => {
+  const api = signals();
+  settingsRoutes();
+  render(<AccountPage />);
+  await screen.findByLabelText("表示名");
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  cleanup();
+  api.signalAllAcceptedCredentials.mockClear();
+
+  const behind = deferred<Reply>();
+  readsHeld(behind.promise, () => new Promise<Reply>(() => {}));
+  routes["PATCH /api/me"] = {
+    status: 400,
+    body: { error: "invalid_display_name" },
+  };
+  render(<AccountPage />);
+  fireEvent.change(screen.getByLabelText("表示名"), {
+    target: { value: "   " },
+  });
+  fireEvent.change(screen.getByLabelText("表示名"), {
+    target: { value: "bad" },
+  });
+  fireEvent.click(button("変更する"));
+  await waitFor(() =>
+    expect(screen.getByLabelText("表示名").getAttribute("aria-invalid")).toBe(
+      "true",
+    ),
+  );
+  behind.resolve({
+    body: { profile, passkeys: passkeys.passkeys.slice(0, 1) },
+  });
+  await settle();
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(api.signalAllAcceptedCredentials).not.toHaveBeenCalled();
+});
+
 it("sends no read once the settings are left while an earlier read is awaited", async () => {
   settingsRoutes();
   render(<AccountPage />);
@@ -1448,19 +1593,9 @@ it("sends no read once the settings are left while an earlier read is awaited", 
   cleanup();
 
   const behind = deferred<Reply>();
-  const read = vi.fn<() => Reply | Promise<Reply>>(() => ({
+  const read = readsHeld(behind.promise, () => ({
     body: { profile, ...passkeys },
   }));
-  read.mockImplementationOnce(() => behind.promise);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      if (method !== "GET") return serve(method, path, undefined);
-      calls.push("GET " + path);
-      return new Response(JSON.stringify((await read()).body));
-    }),
-  );
   routes["POST /api/passkeys/register/options"] = creationOptions;
   routes["POST /api/passkeys/register/verify"] = { body: profile };
   render(<AccountPage />);
