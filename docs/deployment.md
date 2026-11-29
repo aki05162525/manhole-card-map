@@ -12,6 +12,8 @@ Cloudflare Workers Static Assets に web/dist を配信する。同じ Worker �
 4. 一般公開するなら PUBLIC_RELEASE を true にする。公開しないなら、Worker の Access を有効にして未認証のアクセスが遮断されることを確認する（[公開状態](#公開状態)）。
 5. CLOUDFLARE_DEPLOY_ENABLED を true にする。main の手動 Deploy、または main の CI 成功後に配信する。通常は push が CI を起動し、Dependabot の自動マージ時はマージしたワークフローが CI を起動する。
 
+CI の成功から始まる自動配信は、最初のジョブ（`guard`）で CI の対象コミットを今の main の先頭と比べ、違えば何もしない。古いコミットの CI を再実行しても、本番はそのコミットへ戻らない。新しい main はその CI の成功で配信される。この比較は対象コミットを取り出す前に Deploy ワークフロー自身が行うので、比較を持たない古いコミットでも効く。配信ジョブだけを再実行すると前の判定が使い回されるため、配信ジョブも取り出す前に同じ比較をして、違えば失敗する。手動の Deploy は起動した時点の main を配信し、この比較をしない。
+
 PUBLIC_RELEASE が true でない間、Deploy は配信の前に node scripts/deploy/smoke-deploy.mjs --access-only を実行する。未認証のアクセスが Access のログインへの転送か 401/403 で遮断されなければ、配信せず失敗する。空の Worker が 404 を返す状態も未保護として扱う。
 
 Access 自体はコードで作らない。noindex はアクセス制御の代用にならない。
@@ -96,7 +98,7 @@ GKP一覧原本、配布情報、位置情報の利用条件は、権利者か�
 2. `web/wrangler.jsonc` のトップレベルに `d1_databases` を足す。`DB` は `migrations_dir: "migrations"`、`TOMBSTONES` は `migrations_dir: "migrations-tombstones"` で、`database_id` は手順1の出力の値にする。`env.dev` は変えない。
 3. GitHub secret の CLOUDFLARE_API_TOKEN に D1 の編集権限を足す。
 4. web/ で `bun run wrangler secret put CHALLENGE_SECRET` を実行し、32文字以上の乱数（例 `openssl rand -base64 48` の出力）を入れる。WebAuthn の challenge の署名に使う。ないと認証の API は503を返す。
-5. main にマージすると、Deploy は Worker の配信より前に binding ごとに `wrangler d1 migrations apply <binding> --remote` を実行し、配信後に `/api/health` の 200 を求める。プレビューは binding を除くので 404 のまま。
+5. main にマージすると、Deploy は Worker の配信より前に binding ごとに `wrangler d1 migrations apply <binding> --remote` を実行し（binding の一覧を読めなければ配信せず失敗する）、配信後に `/api/health` の 200 を求める。プレビューは binding を除くので 404 のまま。
 6. マイグレーションは追加だけを原則にする。古い Worker が新しいスキーマで動く変更に限る。
 7. 本番の `/api/health` が 200 になったら、GitHub variable `VITE_ACCOUNTS_ENABLED` を `true` にして、main の Deploy を手動で実行する。ここで初めて、ログイン・記録・フレンドの画面が本番に出る。変数を消して再配信すると、画面は元に戻る（データは消えない）。
 

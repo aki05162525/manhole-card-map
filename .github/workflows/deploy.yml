@@ -11,12 +11,49 @@ concurrency:
   group: cloudflare-production
   cancel-in-progress: false
 jobs:
-  scope:
+  # A re-run of an old CI would otherwise take production back to its commit.
+  # The newer main's own CI run deploys it instead.
+  guard:
     if: >-
       vars.CLOUDFLARE_DEPLOY_ENABLED == 'true' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' ||
        (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.actor.login == 'github-actions[bot]'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      current: ${{ steps.guard.outputs.current }}
+    steps:
+      # Runs from this workflow file, not the candidate's checkout: a commit
+      # from before this guard must not be able to skip it.
+      - name: Refuse a commit that is no longer main
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CANDIDATE: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=true
+          # A manual run deploys github.sha, the main it was started on.
+          if [ "$EVENT_NAME" = workflow_run ]; then
+            main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+            if ! [[ "$main" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Cannot read the current main: $main"
+              exit 1
+            fi
+            if [ "$CANDIDATE" != "$main" ]; then
+              echo "::notice::$CANDIDATE is not the current main $main; not deploying it."
+              current=false
+            fi
+          fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          if [ "$current" != true ] && [ "${REQUIRE_CURRENT:-}" = true ]; then
+            exit 1
+          fi
+  scope:
+    needs: guard
+    if: needs.guard.outputs.current == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -91,6 +128,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # Re-running only this job reuses the old scope outputs, so check again.
+      - name: Refuse a commit that is no longer main
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CANDIDATE: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          REQUIRE_CURRENT: "true"
+        run: |
+          current=true
+          # A manual run deploys github.sha, the main it was started on.
+          if [ "$EVENT_NAME" = workflow_run ]; then
+            main=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+            if ! [[ "$main" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Cannot read the current main: $main"
+              exit 1
+            fi
+            if [ "$CANDIDATE" != "$main" ]; then
+              echo "::notice::$CANDIDATE is not the current main $main; not deploying it."
+              current=false
+            fi
+          fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          if [ "$current" != true ] && [ "${REQUIRE_CURRENT:-}" = true ]; then
+            exit 1
+          fi
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -123,7 +187,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          for binding in $(node scripts/deploy/wrangler-config.mjs d1); do
+          # A separate assignment, so a failed listing stops the job instead
+          # of looking like a config without D1.
+          bindings=$(node scripts/deploy/wrangler-config.mjs d1)
+          for binding in $bindings; do
             bun run wrangler d1 migrations apply "$binding" --remote
           done
       - run: bun run wrangler deploy --message "$PUBLISH_MARKER"
@@ -136,7 +203,9 @@ jobs:
       # /api/health answers 200 with the DB binding in wrangler.jsonc, 404 without.
       - name: Expect the API that the deployed config enables
         working-directory: web
-        run: echo "API_HEALTH=$(node scripts/deploy/wrangler-config.mjs api-health)" >> "$GITHUB_ENV"
+        run: |
+          api_health=$(node scripts/deploy/wrangler-config.mjs api-health)
+          echo "API_HEALTH=$api_health" >> "$GITHUB_ENV"
       - run: node scripts/deploy/smoke-deploy.mjs
         working-directory: web
         env:
