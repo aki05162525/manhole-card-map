@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -56,10 +57,52 @@ const stagePrefix = ".builddata-"
 
 var stageDirectoryName = regexp.MustCompile(`^\.builddata-[0-9]+$`)
 
-func prepareOutputDir(dir string) error {
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+// prepareOutputDirs locks each output directory for this run, then removes the stage
+// directories that earlier runs left behind. Every run stages, commits and rolls back
+// while it holds the lock, so a stage found under the lock belongs to a run that has
+// ended; a second run on a locked directory stops instead of removing a stage that is
+// still being written or holding the copy a rollback restores. The returned function
+// releases the locks.
+func prepareOutputDirs(dirs ...string) (func(), error) {
+	var resolved []string
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return nil, err
+		}
+		path, err := outputPath(dir)
+		if err != nil {
+			return nil, err
+		}
+		resolved = append(resolved, path)
 	}
+	// One lock per directory, taken in a fixed order: a second lock on the same
+	// directory would conflict with this run's own.
+	slices.Sort(resolved)
+	resolved = slices.Compact(resolved)
+	var locks []*os.File
+	release := func() {
+		for _, lock := range locks {
+			lock.Close()
+		}
+	}
+	for _, dir := range resolved {
+		lock, err := lockOutputDir(dir)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		locks = append(locks, lock)
+	}
+	for _, dir := range resolved {
+		if err := removeEndedStages(dir); err != nil {
+			release()
+			return nil, err
+		}
+	}
+	return release, nil
+}
+
+func removeEndedStages(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
