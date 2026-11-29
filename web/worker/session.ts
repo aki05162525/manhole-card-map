@@ -88,10 +88,13 @@ function setCookies(
 const clearCookies = (context: Context) =>
   setCookies(context, "", context.now, null);
 
+const deleteRow = (context: Context, tokenHash: string) =>
+  context.env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(
+    tokenHash,
+  );
+
 const deleteSession = (context: Context, tokenHash: string) =>
-  context.env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
-    .bind(tokenHash)
-    .run();
+  deleteRow(context, tokenHash).run();
 
 // Deletes the row of the session the request presented, if any.
 async function deletePresented(context: Context) {
@@ -238,6 +241,11 @@ export async function endSession(context: Context) {
   clearCookies(context);
 }
 
+// Expired rows are deleted when presented, and the rest a few at a time as
+// sessions begin: the oldest 50, by the expiry index, so one login stays
+// cheap however many have piled up.
+const EXPIRED_PER_LOGIN = 50;
+
 // Called after a passkey login or a recovery code; replaces the presented
 // session so a planted cookie never survives the login (AU-5).
 export async function createSession(
@@ -245,7 +253,8 @@ export async function createSession(
   userId: string,
   kind: Session["kind"],
 ) {
-  await deletePresented(context);
+  const { DB } = context.env;
+  const presented = await presentedHash(context);
   const token = randomToken(32);
   const tokenHash = await sha256Hex(token);
   const normal = kind === "normal";
@@ -257,18 +266,22 @@ export async function createSession(
     verifiedAt: normal ? context.now : null,
     tokenHash,
   };
-  await context.env.DB.prepare(
-    "INSERT INTO sessions (token_hash, user_id, kind, created_at, expires_at, verified_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(
+  await DB.batch([
+    ...(presented ? [deleteRow(context, presented)] : []),
+    DB.prepare(
+      "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? ORDER BY expires_at LIMIT ?)",
+    ).bind(context.now, EXPIRED_PER_LOGIN),
+    DB.prepare(
+      "INSERT INTO sessions (token_hash, user_id, kind, created_at, expires_at, verified_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(
       tokenHash,
       userId,
       kind,
       session.createdAt,
       session.expiresAt,
       session.verifiedAt,
-    )
-    .run();
+    ),
+  ]);
   context.session = session;
   setCookies(
     context,

@@ -3,8 +3,12 @@ import { HttpError } from "./http";
 import { columns, first } from "./rows";
 import { DAY, JST, MINUTE } from "./time";
 
-// AZ-7: one rolling-minute quota of 60 for every write a user makes, records
-// and friends alike. The table keeps its receipt-era name (migration 0002).
+// AZ-7: one rolling-minute quota of 60 for every write a user makes, records,
+// friends and settings (name, seal, passkey label, recovery codes) alike.
+// Signing in or out, recovering, adding or removing a passkey and deleting
+// the account are left out, so a spent quota never keeps a user from taking
+// back or closing the account. The table keeps its receipt-era name
+// (migration 0002).
 // An atomic conditional INSERT enforces it across Worker instances; at most
 // 60 events per user survive, and deletion cascades.
 export async function limitWrites(context: Context, user: string) {
