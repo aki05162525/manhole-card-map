@@ -21,6 +21,7 @@ import os
 import re
 import shlex
 import sys
+import time
 
 import delegate_guard
 import merge_guard
@@ -568,6 +569,8 @@ def check_config(args, reasons):
 
 
 def main():
+    # The hook's timeout covers the whole call, so the merge checks share one deadline.
+    deadline = time.monotonic() + merge_guard.BUDGET
     try:
         payload = json.load(sys.stdin)
     except json.JSONDecodeError as error:
@@ -588,7 +591,7 @@ def main():
             for words in segments(tokens):
                 merge = merge_arguments(words)
                 if merge is not None:
-                    reasons.extend(merge_guard.check(merge, cwd))
+                    reasons.extend(merge_guard.check(merge, cwd, deadline))
         reasons = list(dict.fromkeys(reasons))
     if reasons:
         print('command_guard: このコマンドは実行できません（AGENTS.md・docs/harness.md の規則）。',

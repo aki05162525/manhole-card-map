@@ -251,7 +251,8 @@ class PublishWorkflowTest(unittest.TestCase):
         self.assertIn('needs.scope.outputs.marker', text)
 
     def test_existing_gates_and_force(self):
-        for name in ['scope', 'deploy']:
+        # scope runs only after guard, which carries the event conditions.
+        for name in ['guard', 'deploy']:
             text = job('deploy.yml', name)
             for condition in ["vars.CLOUDFLARE_DEPLOY_ENABLED == 'true'",
                               "github.event_name == 'workflow_dispatch'",
@@ -260,6 +261,7 @@ class PublishWorkflowTest(unittest.TestCase):
                               "github.event.workflow_run.event == 'push'"]:
                 self.assertIn(condition, text)
         scope = job('deploy.yml', 'scope')
+        self.assertIn('needs: guard', scope)
         self.assertIn('--force', scope)
         self.assertIn('workflow_dispatch', scope[scope.index('run: |'):])
         self.assertIn('fetch-depth: 0', checkout('deploy.yml', 'scope'))

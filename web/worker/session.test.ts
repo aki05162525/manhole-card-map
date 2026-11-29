@@ -307,6 +307,29 @@ test("replaces the presented session on a new login", async () => {
   expect((await get("/api/me", second)).status).toBe(200);
 });
 
+test("clears up to 50 of the oldest expired sessions on a new login", async () => {
+  const insert = env.DB!.prepare(
+    "INSERT INTO sessions (token_hash, user_id, kind, created_at, expires_at, verified_at) VALUES (?, 'user-1', 'normal', 0, ?, NULL)",
+  );
+  // 55 expired, the oldest first and the last just now, and two still valid.
+  const expiries = [
+    ...Array.from({ length: 55 }, (_, index) => now - 54 + index),
+    now + 1,
+    now + DAY,
+  ];
+  await env.DB!.batch(
+    expiries.map((expiresAt, index) =>
+      insert.bind(`seeded-${String(index).padStart(2, "0")}`, expiresAt),
+    ),
+  );
+  const token = await login();
+  const left = (await rows())
+    .map((row) => row.expires_at as number)
+    .sort((a, b) => a - b);
+  expect(left).toEqual([...expiries.slice(50), now + 30 * DAY]);
+  expect((await get("/api/me", token)).status).toBe(200);
+});
+
 test("reads rows as the session user in the same round trip", async () => {
   const token = await login();
   const response = await get("/api/read", token);

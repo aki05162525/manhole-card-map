@@ -1,24 +1,22 @@
 import { useEffect, type RefObject } from "react";
-import {
-  accountRead,
-  friendsRead,
-  type PrivateRead,
-} from "../contract/private-api";
+import { friendsRead, type PrivateRead } from "../contract/private-api";
 import { readAhead } from "../session/private-reads";
 import type { HistoryRoute } from "../shared/browser/app-history";
 import { MENU_OPEN } from "../shared/ui/site-menu";
 import { switchTarget } from "./screen-links";
 import type { Screen, Screens } from "./screens";
 
-// What each screen reads first, read ahead of it while signed in.
+// What each screen reads first, read ahead of it while signed in. Not the
+// account's settings: their read tells the passkey manager every passkey
+// there is (AU-15), so it begins once they open; a return draws what was
+// read before at once.
 const firstRead: Partial<Record<HistoryRoute, PrivateRead<unknown>>> = {
   friends: friendsRead,
-  account: accountRead,
 };
 
 /**
- * Before a switch is asked for: the screen's chunk, and while signed in its
- * first private read (`readAhead` goes through a session guard and never
+ * Before a switch is asked for: the screen's chunk, and while signed in the
+ * friends' first private read (`readAhead` goes through a session guard and never
  * asks twice). The map's chunk is heavy: only when its link is pressed or
  * focused, not on a pointer passing or the menu opening.
  */

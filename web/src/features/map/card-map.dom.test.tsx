@@ -1,5 +1,12 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { StrictMode } from "react";
 import { createMapRuntime, mapErrorText } from "./map-runtime";
 import type { Map as MapLibreMap, StyleSpecification } from "maplibre-gl";
@@ -321,6 +328,107 @@ test("a hidden map ignores the camera calls that reach its adapter late", () => 
   act(() => adapter.locate(35, 139));
   expect(fake.map.easeTo).toHaveBeenCalledTimes(1);
 });
+test("a map that loads or changes theme behind another screen moves and redraws nothing until shown, then opens at the latest state", () => {
+  let changeTheme = () => {};
+  const media = {
+    matches: false,
+    addEventListener: vi.fn((_event: string, fn: () => void) => {
+      changeTheme = fn;
+    }),
+    removeEventListener: vi.fn(),
+  };
+  vi.stubGlobal("matchMedia", () => media);
+  const fake = fakeMapLibre();
+  context.map = fake.maplibre;
+  context.isLoaded = true;
+  const initial = props();
+  const view = render(
+    <ScreenActivity value={false}>
+      <CardMap {...initial} />
+    </ScreenActivity>,
+  );
+  const pins = fake.sources.get("card-pins")!.setData;
+  const selected = fake.sources.get("card-selected")!.setData;
+  // The style and the pins arrive while another screen is in front.
+  act(() => {
+    fake.emit("render");
+    fake.emit("idle");
+  });
+  media.matches = true;
+  act(() => changeTheme());
+  const tokyo = { ...initial, focus: focusForPrefTap("東京都") };
+  view.rerender(
+    <ScreenActivity value={false}>
+      <CardMap {...tokyo} />
+    </ScreenActivity>,
+  );
+  act(() => fake.emit("idle"));
+  expect(fake.map.fitBounds).not.toHaveBeenCalled();
+  expect(fake.map.jumpTo).not.toHaveBeenCalled();
+  expect(pins).not.toHaveBeenCalled();
+  expect(selected).not.toHaveBeenCalled();
+  expect(tokyo.onReady).not.toHaveBeenCalled();
+  view.rerender(
+    <ScreenActivity value>
+      <CardMap {...tokyo} />
+    </ScreenActivity>,
+  );
+  act(() => fake.emit("idle"));
+  expect(tokyo.onReady).toHaveBeenCalledTimes(1);
+  // Opening the level now shown moves the camera once, without playing it.
+  expect(fake.map.fitBounds).toHaveBeenCalledTimes(1);
+  for (const [bounds, options] of fake.map.fitBounds.mock.calls) {
+    expect(bounds).toEqual(focusCamera(tokyo.focus, [pin]).bounds);
+    expect(options).toMatchObject({ duration: 0 });
+  }
+  expect(fake.map.jumpTo).not.toHaveBeenCalled();
+  // The pins are sent once, in the scheme now in use.
+  expect(pins).toHaveBeenCalledExactlyOnceWith(pinsGeoJSON([pin], true));
+  expect(selected).toHaveBeenLastCalledWith(pinsGeoJSON([], true));
+});
+test("a theme change while the map is hidden after it was shown recolours the pins once, when it is shown again", () => {
+  let changeTheme = () => {};
+  const media = {
+    matches: false,
+    addEventListener: vi.fn((_event: string, fn: () => void) => {
+      changeTheme = fn;
+    }),
+    removeEventListener: vi.fn(),
+  };
+  vi.stubGlobal("matchMedia", () => media);
+  const fake = fakeMapLibre();
+  context.map = fake.maplibre;
+  context.isLoaded = true;
+  const initial = { ...props(), selectedPins: [pin] };
+  const view = render(
+    <ScreenActivity value>
+      <CardMap {...initial} />
+    </ScreenActivity>,
+  );
+  act(() => fake.emit("idle"));
+  view.rerender(
+    <ScreenActivity value={false}>
+      <CardMap {...initial} />
+    </ScreenActivity>,
+  );
+  const pins = fake.sources.get("card-pins")!.setData;
+  const selected = fake.sources.get("card-selected")!.setData;
+  pins.mockClear();
+  selected.mockClear();
+  fake.map.fitBounds.mockClear();
+  media.matches = true;
+  act(() => changeTheme());
+  expect(pins).not.toHaveBeenCalled();
+  expect(selected).not.toHaveBeenCalled();
+  view.rerender(
+    <ScreenActivity value>
+      <CardMap {...initial} />
+    </ScreenActivity>,
+  );
+  expect(pins).toHaveBeenCalledExactlyOnceWith(pinsGeoJSON([pin], true));
+  expect(selected).toHaveBeenCalledExactlyOnceWith(pinsGeoJSON([pin], true));
+  expect(fake.map.fitBounds).not.toHaveBeenCalled();
+});
 test("cleanup pairs every listener, ignores delayed borders and tolerates parent removal", async () => {
   const fake = fakeMapLibre();
   context.map = fake.maplibre;
@@ -404,6 +512,76 @@ test("initial errors fail, late errors warn, and loading times out at 20 seconds
     "Error: tile failed",
   );
   expect(loaded.onError).not.toHaveBeenCalled();
+});
+test("loading times out after 20 seconds in view, not counting the time the tab is in the background", () => {
+  vi.useFakeTimers();
+  let state: DocumentVisibilityState = "hidden";
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockImplementation(() => state);
+  onTestFinished(() => visibility.mockRestore());
+  const turn = (next: DocumentVisibilityState) =>
+    act(() => {
+      state = next;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  const fake = fakeMapLibre();
+  context.map = fake.maplibre;
+  const initial = props();
+  render(<CardMap {...initial} />);
+  act(() => {
+    vi.advanceTimersByTime(60000);
+  });
+  expect(initial.onError).not.toHaveBeenCalled();
+  turn("visible");
+  act(() => {
+    vi.advanceTimersByTime(5000);
+  });
+  turn("hidden");
+  act(() => {
+    vi.advanceTimersByTime(60000);
+  });
+  turn("visible");
+  act(() => {
+    vi.advanceTimersByTime(14999);
+  });
+  expect(initial.onError).not.toHaveBeenCalled();
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(initial.onError).toHaveBeenCalledExactlyOnceWith(
+    "地図の読み込みがタイムアウトしました。",
+  );
+});
+test("loading does not time out while another screen is in front of the map", () => {
+  vi.useFakeTimers();
+  const fake = fakeMapLibre();
+  context.map = fake.maplibre;
+  const initial = props();
+  const view = render(
+    <ScreenActivity value={false}>
+      <CardMap {...initial} />
+    </ScreenActivity>,
+  );
+  act(() => {
+    vi.advanceTimersByTime(60000);
+  });
+  expect(initial.onError).not.toHaveBeenCalled();
+  view.rerender(
+    <ScreenActivity value>
+      <CardMap {...initial} />
+    </ScreenActivity>,
+  );
+  act(() => {
+    vi.advanceTimersByTime(19999);
+  });
+  expect(initial.onError).not.toHaveBeenCalled();
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(initial.onError).toHaveBeenCalledExactlyOnceWith(
+    "地図の読み込みがタイムアウトしました。",
+  );
 });
 test("a map that fails to load reports it once and is taken away", () => {
   const { fake, initial } = shown();

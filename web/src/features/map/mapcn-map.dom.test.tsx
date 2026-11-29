@@ -1,7 +1,7 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { MapOptions } from "maplibre-gl";
-import { Map, MapClusterLayer } from "../../components/ui/map";
+import { Map, MapClusterLayer, MapControls } from "../../components/ui/map";
 // The vendored mapcn Map on a fake MapLibre that records how it was created.
 const fake = vi.hoisted(() => ({
   listeners: new globalThis.Map<string, Set<(e: unknown) => void>>(),
@@ -173,4 +173,17 @@ it("reports cluster expansion errors and discards a zoom after unmount", async (
   finish(15);
   await zoom;
   expect(fake.easeTo).toHaveBeenCalledTimes(1);
+});
+
+it("names the zoom buttons in Japanese", async () => {
+  stubMatchMedia();
+  await act(async () => {
+    render(
+      <Map theme="light" styles={{ light: "/style.json" }}>
+        <MapControls />
+      </Map>,
+    );
+  });
+  expect(screen.getByRole("button", { name: "拡大" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "縮小" })).toBeTruthy();
 });

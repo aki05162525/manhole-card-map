@@ -204,6 +204,8 @@ def load(rows):
     db = empty_database()
     db.execute('PRAGMA foreign_keys = OFF')
     errors = [f'{table}: not in tools/db/schema.sql' for table in sorted(set(rows) - set(tables(db)))]
+    # A missing table is an error, not an empty one: an older SQLite file would otherwise dump empty row files.
+    errors += [f'{table}: missing table of tools/db/schema.sql' for table in tables(db) if table not in rows]
     for table in tables(db):
         cols, key, as_json = columns(db, table), primary_key(db, table), json_columns(db, table)
         types = declared_types(db, table)
@@ -269,6 +271,19 @@ def read_database(path):
     if not path.is_file():
         raise LedgerError(f'missing database: {path}')
     with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True)) as source:
+        with closing(empty_database()) as expected:
+            expected_tables = tables(expected)
+            actual_tables = set(tables(source))
+            errors = [f'{table}: not in tools/db/schema.sql' for table in sorted(actual_tables - set(expected_tables))]
+            for table in expected_tables:
+                if table not in actual_tables:
+                    errors.append(f'{table}: missing table of tools/db/schema.sql')
+                    continue
+                expected_cols = columns(expected, table)
+                if set(columns(source, table)) != set(expected_cols):
+                    errors.append(f'{table}: columns must be exactly {", ".join(expected_cols)}')
+            if errors:
+                raise LedgerError('\n'.join(errors))
         return load({table: list(table_rows(source, table)) for table in tables(source)})
 
 

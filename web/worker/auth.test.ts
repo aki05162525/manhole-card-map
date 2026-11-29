@@ -9,6 +9,7 @@ import {
 } from "vitest";
 import { createApp } from "./app";
 import type { D1Database, Env } from "./env";
+import registry from "../../data/card-ids.json";
 import { reconcile } from "../scripts/deploy/reconcile-tombstones.mjs";
 import { routes } from "./routes";
 import { columns, first } from "./rows";
@@ -1266,6 +1267,62 @@ describe("account", () => {
       name: "新しい名前",
       displayName: "新しい名前",
     });
+  });
+
+  // AZ-7: one minute's 60 writes, shared with records and friends.
+  test("counts changes to the settings against the write quota", async () => {
+    const owner = new Client();
+    await owner.signUp("前の名前");
+    const id = owner.authenticator.credentials[0].id;
+    const card = "/api/me/records/" + registry.ids[0];
+    let codes: string[] = [];
+    const writes = [
+      () => owner.call("PUT", card, {}),
+      () => owner.call("POST", "/api/invite"),
+      () => owner.call("PATCH", "/api/me", { displayName: "前の名前" }),
+      () => owner.call("PATCH", "/api/passkeys/" + id, { label: "前の印" }),
+      async () => {
+        const reissued = await owner.call("POST", "/api/recovery-codes");
+        codes = reissued.body.recoveryCodes;
+        return reissued;
+      },
+    ];
+    for (let n = 0; n < 60; n++)
+      expect((await writes[n % writes.length]()).status, String(n)).toBe(200);
+    // Each write counted once.
+    expect(await all("SELECT count(*) AS n FROM records_write_events")).toEqual(
+      [{ n: 60 }],
+    );
+    const before = await dump();
+    for (const [method, path, body] of [
+      ["PATCH", "/api/me", { displayName: "後の名前" }],
+      [
+        "PATCH",
+        "/api/me",
+        { seal: { frame: "cover", ink: "indigo", char: "蓋" } },
+      ],
+      ["PATCH", "/api/passkeys/" + id, { label: "後の印" }],
+      ["POST", "/api/recovery-codes"],
+      ["PUT", card, {}],
+    ] as const)
+      expect(
+        await owner.call(method, path, body),
+        method + " " + path,
+      ).toMatchObject({ status: 429, body: { error: "rate_limited" } });
+    expect(await dump()).toBe(before);
+    // Signing out and recovering the account are never held back.
+    expect((await owner.call("POST", "/api/auth/logout")).status).toBe(200);
+    const recovering = new Client();
+    expect(
+      (await recovering.call("POST", "/api/auth/recover", { code: codes[0] }))
+        .status,
+    ).toBe(200);
+    expect((await recovering.addPasskey()).status).toBe(200);
+    now += MINUTE;
+    expect(
+      (await recovering.call("PATCH", "/api/me", { displayName: "後の名前" }))
+        .body.displayName,
+    ).toBe("後の名前");
   });
 
   test("deletes every row of the account and records the deletion", async () => {

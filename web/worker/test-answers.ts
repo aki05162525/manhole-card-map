@@ -42,10 +42,37 @@ const reads: [method: string, path: RegExp, read: Guard<unknown>][] = [
   ["PUT", /^\/api\/me\/records\/[^/]+$/, isSavedRecord],
 ];
 
+// The answers that begin a session name it in their body, as the
+// session_mark cookie they set does (PF-5): a registration always, a
+// passkey's registration only when it promotes a recovery, which it tells by
+// the cookies it sets. A signed-in user's added passkey begins none.
+const begins: [method: string, path: RegExp, always: boolean][] = [
+  ["POST", /^\/api\/auth\/register\/verify$/, true],
+  ["POST", /^\/api\/passkeys\/register\/verify$/, false],
+];
+
+const cookieValue = (response: Response, prefix: string) =>
+  response.headers
+    .getSetCookie()
+    .find((cookie) => cookie.startsWith(prefix))
+    ?.split(";")[0]
+    .slice(prefix.length) || undefined;
+
+const SESSION = "__Host-session=";
+const MARK = "session_mark=";
+const sessionSet = (response: Response) => cookieValue(response, SESSION);
+const markSet = (response: Response) => cookieValue(response, MARK);
+
+const matches =
+  (method: string, pathname: string) =>
+  ([routeMethod, path]: [string, RegExp, ...unknown[]]) =>
+    routeMethod === method && path.test(pathname);
+
 /**
  * `app`, holding every answer to the contract the screen reads it by: a
- * success it reads a body from passes the screen's check, and a failure is
- * `{ error }` with a listed code and that code's status.
+ * success it reads a body from passes the screen's check, one that begins a
+ * session names it, and a failure is `{ error }` with a listed code and that
+ * code's status.
  */
 export function checkedAnswers<Env>(
   app: (request: Request, env: Env) => Promise<Response>,
@@ -60,10 +87,23 @@ export function checkedAnswers<Env>(
       .json()
       .catch(() => undefined);
     if (response.ok) {
-      const found = reads.find(
-        ([routeMethod, path]) => routeMethod === method && path.test(pathname),
-      );
+      const found = reads.find(matches(method, pathname));
       if (found) expect(found[2](body), `${method} ${pathname}`).toBe(true);
+      const begun = begins.find(matches(method, pathname));
+      const mark = markSet(response);
+      if (
+        begun &&
+        (begun[2] || sessionSet(response) !== undefined || mark !== undefined)
+      ) {
+        const named =
+          typeof body === "object" && body !== null
+            ? Reflect.get(body, "sessionMark")
+            : undefined;
+        expect(typeof named, `${method} ${pathname} sessionMark`).toBe(
+          "string",
+        );
+        expect(named, `${method} ${pathname} sessionMark`).toBe(mark);
+      }
     } else {
       const code =
         typeof body === "object" && body !== null

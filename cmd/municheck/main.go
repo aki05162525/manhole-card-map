@@ -31,6 +31,9 @@ type card struct {
 	Coord string   `json:"coord"`
 	Lat   *float64 `json:"lat"`
 	Lng   *float64 `json:"lng"`
+	// ocrcheck が付ける確認待ちの理由と、上書き記録で確認済みになったか。
+	Reasons  []string `json:"reasons"`
+	Reviewed bool     `json:"reviewed"`
 }
 
 type override struct {
@@ -138,6 +141,7 @@ func main() {
 	log.Printf("境界: %d 自治体、%d 多角形", len(d.Areas()), d.PolygonCount())
 	var cards []card
 	must(readJSON(*ocrPath, &cards))
+	must(checkOCRResolved(cards))
 	var overrides struct{ Cards []override }
 	must(readJSON(*overridesPath, &overrides))
 	ov := map[string]override{}
@@ -224,14 +228,7 @@ func main() {
 				log.Fatalf("OCR にない行: %d", s.Index)
 			}
 			must(validateAddressSource(rowByID[s.Index], s))
-			r.Kind = "distribution"
-			r.Lat = g.Result.Lat
-			r.Lng = g.Result.Lon
-			r.CoordinateSource = *geoPath
-			r.Printed = ""
-			r.Query = g.Query.Input
-			r.Level = g.Result.Level
-			r.Source = &s
+			r = distributionResult(r, g, s, *geoPath)
 			evaluate(d, &r, *threshold, "")
 			res.Results = append(res.Results, r)
 		}

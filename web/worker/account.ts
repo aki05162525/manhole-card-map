@@ -12,6 +12,7 @@ import {
 import { HttpError, json } from "./http";
 import { field, readDisplayName, readName, readSeal } from "./input";
 import { forgetRecovery, issuedMark } from "./issued-mark";
+import { limitWrites } from "./rate-limit";
 import { replaceCodes } from "./recovery-codes";
 import { columns, first, rows } from "./rows";
 import {
@@ -64,23 +65,24 @@ export const accountRoutes: Route[] = [
     path: "/api/me",
     handle: async (context) => {
       const { userId } = await requireSession(context);
+      const { DB } = context.env;
       // One of the two at a time, as the settings send them.
       const chosen = field(context.body, "seal");
+      let update;
       if (chosen === undefined) {
         const displayName = readDisplayName(field(context.body, "displayName"));
-        await context.env.DB.prepare(
+        update = DB.prepare(
           "UPDATE users SET display_name = ? WHERE id = ?",
-        )
-          .bind(displayName, userId)
-          .run();
+        ).bind(displayName, userId);
       } else {
         const seal = readSeal(chosen);
-        await context.env.DB.prepare(
+        update = DB.prepare(
           "UPDATE users SET seal_frame = ?, seal_ink = ?, seal_char = ? WHERE id = ?",
-        )
-          .bind(seal.frame, seal.ink, seal.char, userId)
-          .run();
+        ).bind(seal.frame, seal.ink, seal.char, userId);
       }
+      // A refused value spends none of the quota (AZ-7).
+      await limitWrites(context, userId);
+      await update.run();
       return json(await profile(context, userId));
     },
   },
@@ -188,6 +190,7 @@ export const accountRoutes: Route[] = [
     handle: async (context) => {
       const { userId } = await requireSession(context);
       const label = readName(field(context.body, "label"), 30, "invalid_label");
+      await limitWrites(context, userId);
       const updated = await context.env.DB.prepare(
         "UPDATE credentials SET label = ? WHERE id = ? AND user_id = ? RETURNING id",
       )
@@ -246,6 +249,7 @@ export const accountRoutes: Route[] = [
     path: "/api/recovery-codes",
     handle: async (context) => {
       const { userId } = await requireRecentAuth(context);
+      await limitWrites(context, userId);
       const { codes, statements } = await replaceCodes(context.env.DB, userId);
       await context.env.DB.batch(statements);
       return json({ recoveryCodes: codes } satisfies RecoveryCodes);

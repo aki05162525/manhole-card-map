@@ -67,9 +67,21 @@ export async function smokeDeploy(env = process.env, request = fetch) {
   }
   // Loaded here: the workflow's `access` job checks out this file alone.
   const { dataVersion } = await import("../build/data-version.ts");
+  const { cspFor } = await import("../build/first-paint.mjs");
+  const dist = env.DEPLOY_DIST || "dist";
   const versioned = `/data-v/${dataVersion(
-    await readFile(resolve(env.DEPLOY_DIST || "dist", "data/manifest.json")),
+    await readFile(resolve(dist, "data/manifest.json")),
   )}/full.json`;
+  // The one policy the build wrote for the map, its own script and style
+  // allowed by their hashes: any other (a second policy beside it, whatever
+  // it starts with) would block them.
+  const mapPolicy = cspFor(
+    await readFile(resolve(dist, "_headers"), "utf8"),
+    "/",
+  );
+  if (!mapPolicy) throw new Error("_headers: no CSP for /");
+  if (mapPolicy.includes(","))
+    throw new Error("_headers: expected one CSP for /");
   for (const [path, status] of [
     ["/", 200],
     // Workers Static Assets serves HTML at the extensionless path.
@@ -97,7 +109,7 @@ export async function smokeDeploy(env = process.env, request = fetch) {
     if (
       path === "/__deploy_missing_page__" &&
       withoutCloudflareScript(await response.text()) !==
-        (await readFile(resolve(env.DEPLOY_DIST || "dist", "404.html"), "utf8"))
+        (await readFile(resolve(dist, "404.html"), "utf8"))
     )
       throw new Error("404 page mismatch");
     if (
@@ -108,8 +120,6 @@ export async function smokeDeploy(env = process.env, request = fetch) {
     // SE-1: the site-wide CSP and HSTS, and no referrer or framing for the screens
     // that share one document (it keeps the headers it opened with).
     // The pages read card data by generation and keep it without revalidation.
-    // The map's own script is allowed by its hash, in the one policy the
-    // response carries: beside a second, stricter one it would not run.
     const screen = [
       ["referrer-policy", /^no-referrer$/],
       ["x-frame-options", /^DENY$/],
@@ -117,11 +127,6 @@ export async function smokeDeploy(env = process.env, request = fetch) {
     for (const [name, pattern] of {
       "/": [
         ["content-security-policy", /frame-ancestors 'none'/],
-        ["content-security-policy", /script-src 'self' 'sha256-/],
-        [
-          "content-security-policy",
-          /^(?![\s\S]*default-src[\s\S]*default-src)/,
-        ],
         ["strict-transport-security", /^max-age=[1-9]\d*/],
         ...screen,
       ],
@@ -135,11 +140,14 @@ export async function smokeDeploy(env = process.env, request = fetch) {
       if (!pattern.test(response.headers.get(name) ?? ""))
         throw new Error(path + ": " + name);
     if (
+      path === "/" &&
+      response.headers.get("content-security-policy") !== mapPolicy
+    )
+      throw new Error("/: content-security-policy differs from _headers");
+    if (
       path === "/data/manifest.json" &&
       !Buffer.from(await response.arrayBuffer()).equals(
-        await readFile(
-          resolve(env.DEPLOY_DIST || "dist", "data/manifest.json"),
-        ),
+        await readFile(resolve(dist, "data/manifest.json")),
       )
     )
       throw new Error("Manifest mismatch");

@@ -72,8 +72,14 @@ export function Settings({
     if (session.holds(owner)) setConfirm({ ...next, owner });
   };
 
-  // The actions begun so far: a read from before one may miss its change.
+  // The actions begun so far: a read from before one is never told to the
+  // passkey manager (AU-15). `mutations` counts local writes (`amend`) and
+  // `reads` numbers each `reload`, so a refused save still lets a background
+  // read draw while a succeeded write or newer reload keeps an earlier read
+  // from rolling the screen back.
   const actions = useRef(0);
+  const mutations = useRef(0);
+  const reads = useRef(0);
   // Every action goes through here, as one operation of the user signed in
   // as it begins: a lost session has returned to sign-in already (the
   // guard told the screen as it took the 401), and a cancelled passkey
@@ -100,18 +106,21 @@ export function Settings({
     setStatus("");
     return send(action, background);
   };
-  // On entering, a read started ahead of the screen counts as this one.
-  // Each read tells the passkey manager what it found: the passkeys left
-  // after a deletion elsewhere, and the name, which the passkeys made
-  // before they carried it take now. Never from what was kept in memory,
-  // nor from a read behind the screen that an action has overtaken: the
-  // manager may drop a passkey the list lacks, and that read may have
-  // begun before the passkey was added.
-  const reload = async (operation: Operation, { fresh = true } = {}) => {
+  // Each read begins here, the screen open (`fresh`: never one begun
+  // before), and tells the passkey manager what it found: the passkeys
+  // left after a deletion elsewhere, and the name, which the passkeys made
+  // before they carried it take now. Never from what was kept in memory:
+  // the manager may drop a passkey the list lacks, and that read may have
+  // begun before the passkey was added. A read overtaken by a written
+  // change is not drawn; one overtaken by any action is not told.
+  const reload = async (operation: Operation) => {
     const begun = actions.current;
-    const page = await readPrivate(operation, accountRead, { fresh });
+    const mutation = mutations.current;
+    const read = ++reads.current;
+    const page = await readPrivate(operation, accountRead, { fresh: true });
     if (!session.holds(operation.owner)) return false;
-    setAccount({ ...page, owner: operation.owner });
+    if (mutation === mutations.current && read === reads.current)
+      setAccount({ ...page, owner: operation.owner });
     if (begun !== actions.current) return true;
     signalPasskeys(
       page.profile,
@@ -123,6 +132,7 @@ export function Settings({
   // Signed out (a logout elsewhere, or a 401, which the guard has told
   // every screen of) or another user now: nothing of the one before stays.
   useOnUser(session, () => {
+    mutations.current += 1;
     setAccount(null);
     setConfirm(null);
     if (!signedIn()) onSignedOut();
@@ -136,7 +146,7 @@ export function Settings({
   const load = useEffectEvent(
     () =>
       void send(async (operation) => {
-        await reload(operation, { fresh: false });
+        await reload(operation);
       }, kept !== null),
   );
   useEffect(() => load(), []);
@@ -160,6 +170,7 @@ export function Settings({
           !amend(session, owner, accountRead, (page) => ({ ...page, profile }))
         )
           return;
+        mutations.current += 1;
         setAccount((previous) =>
           previous && previous.owner === owner
             ? { ...previous, profile }
@@ -206,8 +217,10 @@ export function Settings({
             ...page,
             profile: { ...page.profile, recoveryCodesRemaining: codes.length },
           }))
-        )
+        ) {
+          mutations.current += 1;
           onCodes(codes, owner.mark);
+        }
       } else {
         const deleted = await withReauth(operation, () =>
           operation.api("/api/me", {

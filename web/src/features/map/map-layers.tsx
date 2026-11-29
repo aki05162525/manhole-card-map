@@ -18,10 +18,11 @@ export function MapLayers({
     callbacks.current = props;
   });
   const runtime = useRef<ReturnType<typeof createMapRuntime> | null>(null);
-  // Hidden behind another screen, the map takes no data and stops its
-  // camera, and its adapter ignores late calls, so it draws and fetches
-  // nothing more; the latest data applies when it is shown again. Its
-  // container keeps its size meanwhile (`app/`).
+  // Hidden behind another screen, the map defers prop syncs, scheme changes
+  // and initial handover (`ready`), stops its camera, and ignores late
+  // adapter calls. Once shown again, the latest data, scheme and opening
+  // camera apply and the repaint below brings the frame that hands it over.
+  // Its container keeps its size meanwhile (`app/`).
   const active = useScreenActive();
   const shown = useRef(active);
   useEffect(() => {

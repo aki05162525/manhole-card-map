@@ -29,8 +29,11 @@ vi.mock("../../features/map/map-stage", () => ({
   },
   readMapEngine: () => Promise.resolve(),
 }));
+// Never painted unless a test says so: the map engine then never starts on
+// its own.
+const paint = vi.hoisted(() => ({ done: false }));
 vi.mock("../../shared/browser/painted", () => ({
-  painted: () => new Promise<void>(() => {}),
+  painted: () => (paint.done ? Promise.resolve() : new Promise<void>(() => {})),
 }));
 const reloadPage = vi.hoisted(() => vi.fn());
 vi.mock("../../shared/browser/reload-page", () => ({ reloadPage }));
@@ -122,6 +125,7 @@ beforeEach(async () => {
   document.body.append(root.firstElementChild!);
   App = (await import("./map-page")).default;
   stage.current = null;
+  paint.done = false;
   reloadPage.mockClear();
   requests.length = 0;
   const waiting = new Map<string, ((response: Response) => void)[]>();
@@ -637,4 +641,42 @@ it("reloads the page when a prefecture's facilities are of a generation no longe
   fireEvent.click(reload);
   expect(reloadPage).toHaveBeenCalledOnce();
   expect(asked(TOKYO_PLACES)).toBe(before);
+});
+
+// The map engine on its own: read once painted, created after the quiet.
+async function quiet() {
+  // The map engine's code is read first; the quiet is counted after.
+  await act(async () => {});
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+}
+async function choosePlaces(status: number) {
+  vi.useFakeTimers();
+  paint.done = true;
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "関東 2枚" }));
+  fireEvent.click(screen.getByRole("button", { name: "東京都 2枚" }));
+  await send(TOKYO_PLACES, null, status);
+}
+
+it("does not start the map engine on its own over a prefecture whose facilities are gone", async () => {
+  await choosePlaces(404);
+  expect(stage.current!.start).toBe(false);
+  await quiet();
+  expect(stage.current!.start).toBe(false);
+  expect(requests).not.toContain(PINS);
+  expect(screen.getByRole("button", { name: "再読み込み" })).toBeTruthy();
+});
+
+it("starts the map engine at once when a prefecture's facilities could not be read", async () => {
+  await choosePlaces(503);
+  expect(stage.current!.start).toBe(true);
+});
+
+it("starts the map engine on its own again once a prefecture whose facilities are gone is left", async () => {
+  await choosePlaces(410);
+  await quiet();
+  expect(stage.current!.start).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "全国" }));
+  await quiet();
+  expect(stage.current!.start).toBe(true);
 });
