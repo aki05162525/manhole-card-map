@@ -20,8 +20,9 @@ import type { PrivateRead } from "../contract/private-api";
  * read on its way is shared. Only reads that passed their check
  * (`PrivateRead`), and what a write answered changes of them
  * (`amend`): the invitation's link is part of the friends' read, a new one
- * included. Recovery codes and anything halfway stay with the screen that
- * showed them.
+ * included. A write whose answer says less drops the read (`outdate`).
+ * Recovery codes and anything halfway stay with the screen that showed
+ * them.
  */
 type Entry = {
   mark: string;
@@ -32,8 +33,10 @@ type Entry = {
   // own read instead of asking again.
   ahead?: boolean;
   pending?: Promise<unknown>;
-  // Writes that changed the kept read (`amend`): a read begun before one
-  // may not show it, and is not kept over it.
+  // Writes that changed the kept read (`amend`, `outdate`): a read begun
+  // before one may not show it, and is not kept over it, nor joined by a
+  // screen entered after it (`pending` is dropped): that screen's own count
+  // of writes starts again, and would take its answer as new.
   writes?: number;
 };
 const entries = new Map<string, Entry>();
@@ -161,11 +164,40 @@ export function amend<T>(
   { path, read }: PrivateRead<T>,
   change: (value: T) => T,
 ) {
+  return written(view, owner, path, (found) => {
+    if (read(found.value)) found.value = change(found.value);
+  });
+}
+/**
+ * `amend` for a write whose answer does not say what `path` reads now (a
+ * request accepted, a friend removed): the kept read is dropped, so a
+ * return draws none of what came before it, even if the read after the
+ * write fails.
+ */
+export function outdate<T>(
+  view: Pick<PrivateApi, "holds">,
+  owner: Owner,
+  { path }: PrivateRead<T>,
+) {
+  return written(view, owner, path, (found) => {
+    delete found.value;
+    delete found.at;
+    found.ahead = false;
+  });
+}
+function written(
+  view: Pick<PrivateApi, "holds">,
+  owner: Owner,
+  path: string,
+  change: (found: Entry) => void,
+) {
   if (!view.holds(owner)) return false;
   const found = entry(path);
   if (found?.mark !== owner.mark) return true;
   found.writes = (found.writes ?? 0) + 1;
-  if (read(found.value)) found.value = change(found.value);
+  // Still answered to the screen that began it, which knows of the write.
+  delete found.pending;
+  change(found);
   return true;
 }
 /**
