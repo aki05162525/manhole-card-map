@@ -368,11 +368,10 @@ it("finishes closing when the chosen card's first detail arrives during the clos
   const detail = await screen.findByRole("region", { name: "カードの詳細" });
   fireEvent.click(within(detail).getByRole("button", { name: "閉じる" }));
   await send(TOKYO);
-  await waitFor(
-    () =>
-      expect(screen.queryByRole("region", { name: "カードの詳細" })).toBeNull(),
-    { timeout: 1000 },
-  );
+  await waitFor(() => {
+    expect(screen.queryByRole("region", { name: "カードの詳細" })).toBeNull();
+    expect(location.search).toBe("");
+  });
 });
 
 /** A finger on the drawing at (x, y), moved by (dx, dy), or only put down. */
