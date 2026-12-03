@@ -594,7 +594,7 @@ def main():
                     reasons.extend(merge_guard.check(merge, cwd, deadline))
         reasons = list(dict.fromkeys(reasons))
     if reasons:
-        print('command_guard: このコマンドは実行できません（AGENTS.md・docs/harness.md の規則）。',
+        print('command_guard: このコマンドは実行できません（docs/harness.md の規則）。',
               *(f'- {reason}' for reason in reasons), sep='\n', file=sys.stderr)
         return 2
     return 0
