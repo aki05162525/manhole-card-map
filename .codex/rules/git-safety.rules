@@ -1,4 +1,4 @@
-# Git safety rules for agents (AGENTS.md, docs/harness.md).
+# Git safety rules for agents (docs/harness.md).
 # prefix_rule only matches leading words, so options placed later in a command
 # are left to the PreToolUse hook in .codex/hooks.json (tools/agents/command_guard.py).
 
