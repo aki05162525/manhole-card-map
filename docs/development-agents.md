@@ -25,7 +25,7 @@ apm audit --ci
 
 リポジトリのルートで実行する。`apm.yml` の対象は `codex` と `claude` に固定しているため、ローカルの自動検出結果によって別のエージェント設定は追加されない。APM は Codex 用に `.agents/skills/<スキル名>/`、Claude Code 用に `.claude/skills/<スキル名>/` へ同じスキルを配置する。各エージェントの新しいセッションから検出できる。
 
-新しいチェックアウトや worktree では、`python3 -B tools/dev/setup_checkout.py` がツール、フロントエンドの依存、フック、スキルの復元をまとめて行う。APM がない環境ではスキルの復元だけを飛ばし、その旨を表示する。
+新しいチェックアウトや worktree では、`python3 -B tools/dev/setup_checkout.py` がツール、フロントエンドの依存、フック、スキルの復元をまとめて行う。スキルの復元には `apm.lock.yaml` の `apm_version` と同じ版の APM を使う。ほかの版はこのロックファイルの frozen install に失敗するため、入っている `apm` の版が違うか見つからないときは `uvx --from apm-cli==<版>` で同じ版を呼ぶ。どちらもない環境ではスキルの復元だけを飛ばし、その旨を表示する。
 
 `apm.yml` と `apm.lock.yaml` を Git に保存する。`.agents/skills/` と `.claude/skills/` 以下は固定した原典と `agents/skills/` から生成する出力、`apm_modules/` は復元用キャッシュとして Git 対象外にする。ロックファイルには解決済みのコミットと内容のハッシュが含まれる。新しいチェックアウトでは、エージェントに作業を依頼する前に `apm install --frozen` を実行する。スキルを使う間は `apm_modules/` を残し、APM の復元・監査が使えるようにする。
 
