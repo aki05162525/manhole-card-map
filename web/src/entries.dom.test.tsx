@@ -1,10 +1,17 @@
+import { useEffect, type ComponentProps } from "react";
+import type { MapStage } from "./features/map/map-stage";
+import { fakeAdapter } from "./features/map/fake-adapter";
 import { screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { Data } from "./domain/types";
 
 vi.mock("./features/map/map-stage", () => ({
-  MapStage: () => null,
-  readMapEngine: () => Promise.resolve(),
+  MapStage: ({ onReady, pinsLoaded }: ComponentProps<typeof MapStage>) => {
+    useEffect(() => {
+      if (pinsLoaded) onReady(fakeAdapter());
+    }, [onReady, pinsLoaded]);
+    return null;
+  },
 }));
 const data: Data = {
   schema: 1,

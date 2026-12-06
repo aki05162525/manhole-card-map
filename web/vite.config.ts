@@ -12,22 +12,8 @@ import {
   embedCatalogSummary,
   summarizeCatalog,
 } from "./src/domain/catalog-summary.ts";
-import {
-  mapSummaryAttributes,
-  summarizeMap,
-} from "./src/domain/map-summary.ts";
 import { prefectureSlug } from "./src/domain/prefecture-path.ts";
 import type { Data } from "./src/domain/types.ts";
-
-// The modules the map's first view imports one after another. They draw
-// the screen, search bar included. Their CSS is linked with the HTML, after
-// the first view the HTML draws by itself with the rules it holds
-// (`scripts/build/first-paint.mjs`), so it holds back the page's script and
-// not the first paint. The map's engine (`src/features/map/card-map.tsx`
-// and MapLibre) is left to its import once the first view can be used
-// (`src/pages/map/use-map-engine.ts`): named in the HTML, it took the line
-// from the files the first view waits for.
-const screenChain = /\/src\/app\/(?:app|map-screen)\.tsx$/;
 
 // mapcn's light style, which the map uses without VITE_MAP_STYLE_URL
 // (`components/ui/map.tsx`, `features/map/card-map.tsx`).
@@ -84,18 +70,17 @@ export default defineConfig(({ mode, command }) => {
       },
       {
         // The page's own fetch (`features/card-data/card-data.ts`), started
-        // with the HTML: the catalog's full data. The map's first view reads
-        // no file: its counts are in the HTML, and a prefecture's facilities
-        // are read when it is chosen. `crossorigin` keeps fetch()'s
-        // same-origin credentials, so the browser hands this response to
-        // that fetch.
+        // with the HTML: the map's pins (a card's details and the search
+        // index wait to be asked for), the catalog's full data. `crossorigin` keeps fetch()'s same-origin
+        // credentials, so the browser hands this response to that fetch.
         name: "card-data-preload",
         transformIndexHtml: {
           order: "post",
           handler(html, context) {
-            if (!context.filename.endsWith("/cards.html")) return html;
+            const page = /\/(index|cards)\.html$/.exec(context.filename)?.[1];
+            if (!page) return html;
             const name = generation();
-            const file = "full";
+            const file = page === "index" ? "pins" : "full";
             return {
               html,
               tags: [
@@ -139,7 +124,7 @@ export default defineConfig(({ mode, command }) => {
         configureServer(server) {
           server.middlewares.use((request, response, next) => {
             const name =
-              /^\/data\/((?:pins|search|detail-\d{2}|places-\d{2})\.json)(?:\?|$)/.exec(
+              /^\/data\/((?:pins|search|detail-\d{2})\.json)(?:\?|$)/.exec(
                 request.url ?? "",
               )?.[1];
             if (!name) return next();
@@ -180,63 +165,6 @@ export default defineConfig(({ mode, command }) => {
         },
       },
       {
-        // The map loads through lazy imports (main → app and map-screen).
-        // Fetch them and their CSS with the map's HTML; the engine waits
-        // (above). Other pages load no map code before a switch
-        // (`scripts/deploy/check-deploy.mjs`).
-        name: "map-chunk-preload",
-        apply: "build",
-        transformIndexHtml: {
-          order: "post",
-          handler(html, { filename, bundle }) {
-            if (!filename.endsWith("/index.html") || !bundle) return html;
-            const chunks = Object.values(bundle).filter(
-              (output) => output.type === "chunk",
-            );
-            type Kind = "script" | "stylesheet";
-            const files = new Map<string, Kind>();
-            const visit = (chunk: (typeof chunks)[number], css: Kind) => {
-              if (files.has(chunk.fileName)) return;
-              files.set(chunk.fileName, "script");
-              for (const file of chunk.viteMetadata?.importedCss ?? [])
-                if (!files.has(file)) files.set(file, css);
-              for (const name of chunk.imports) {
-                const next = chunks.find((item) => item.fileName === name);
-                if (next) visit(next, css);
-              }
-            };
-            for (const chunk of chunks)
-              if (
-                chunk.facadeModuleId &&
-                screenChain.test(chunk.facadeModuleId.replaceAll("\\", "/"))
-              )
-                visit(chunk, "stylesheet");
-            return {
-              html,
-              tags: [...files]
-                // What the HTML names already (the entry's own imports).
-                .filter(([file]) => !html.includes(`/${file}"`))
-                .map(([file, kind]) => ({
-                  tag: "link",
-                  attrs:
-                    kind === "stylesheet"
-                      ? {
-                          rel: "stylesheet",
-                          href: `/${file}`,
-                          crossorigin: true,
-                        }
-                      : {
-                          rel: "modulepreload",
-                          href: `/${file}`,
-                          crossorigin: true,
-                        },
-                  injectTo: "head" as const,
-                })),
-            };
-          },
-        },
-      },
-      {
         name: "seo-assets",
         async generateBundle() {
           for (const fileName of [
@@ -262,7 +190,7 @@ export default defineConfig(({ mode, command }) => {
           order: "post",
           handler(html, context) {
             if (
-              !/\/(?:about|cards|404|account|terms|friends|invite)\.html$/.test(
+              !/\/(?:index|about|cards|404|account|terms|friends|invite)\.html$/.test(
                 context.filename,
               )
             )
@@ -290,12 +218,7 @@ export default defineConfig(({ mode, command }) => {
           const summary = summarizeAbout(await fullData());
           const page = html
             .replaceAll("__CARD_COUNT__", String(summary.cardCount))
-            .replace("data-about-summary", aboutAttributes(summary))
-            // The map's counts (`src/domain/map-summary.ts`).
-            .replace(
-              "data-map-summary",
-              mapSummaryAttributes(summarizeMap(await fullData())),
-            );
+            .replace("data-about-summary", aboutAttributes(summary));
           return context.filename.endsWith("/cards.html")
             ? embedCatalogSummary(page, summarizeCatalog(await fullData()))
             : page;

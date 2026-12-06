@@ -76,6 +76,7 @@ export function useDetailSheet(
     | "releaseCard"
     | "cards"
   >,
+  ready = true,
 ) {
   const {
     clearSelection,
@@ -363,6 +364,7 @@ export function useDetailSheet(
     const panel = detailRef.current;
     const root = explorerRef.current;
     if (!panel || !root) return;
+    if (!ready) return;
     if (!layoutFull) {
       if (wasFull.current) {
         panel.querySelector<HTMLElement>(".detail-body")?.scrollTo?.(0, 0);
@@ -396,7 +398,7 @@ export function useDetailSheet(
       destination?.scrollIntoView?.({ block: "start" });
     }
     return () => siblings.forEach((node) => node.removeAttribute("inert"));
-  }, [layoutFull, explorerRef]);
+  }, [layoutFull, explorerRef, ready]);
   useLayoutEffect(() => {
     const panel = detailRef.current;
     panel?.querySelectorAll<HTMLElement>(".sheet-extra").forEach((node) => {

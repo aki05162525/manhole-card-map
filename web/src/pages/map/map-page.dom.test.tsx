@@ -26,7 +26,6 @@ vi.mock("../../features/map/map-stage", () => ({
     stage.current = props;
     return null;
   },
-  readMapEngine: () => Promise.resolve(),
 }));
 vi.mock(import("../../features/card-data/use-card-data"), async () =>
   (await import("../../features/card-data/test-card-data")).loadedCardDataHooks(
@@ -96,6 +95,11 @@ const data: Data = {
     },
   ],
 };
+function renderReadyMap() {
+  const view = render(<App />);
+  act(() => stage.current!.onReady(fakeAdapter()));
+  return view;
+}
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   history.replaceState(null, "", "/");
@@ -139,7 +143,7 @@ it("keeps search and nullable card details usable after a map failure", () => {
   ).toBeTruthy();
 });
 it("stops delegated Escape at the detail and restores the map opener's focus", () => {
-  render(<App />);
+  renderReadyMap();
   const opener = screen.getByRole("button", { name: "カードを検索" });
   opener.focus();
   act(() => stage.current!.onSelect(["a"], "p1"));
@@ -156,7 +160,7 @@ it("stops delegated Escape at the detail and restores the map opener's focus", (
   expect(document.activeElement).toBe(opener);
 });
 it("collapses mobile detail without changing URL and focuses close before hiding the body", () => {
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onSelect(["a"], "p1"));
   const url = location.href;
   screen.getByRole("heading", { name: "千代田区", level: 2 }).focus();
@@ -177,7 +181,7 @@ it("collapses mobile detail without changing URL and focuses close before hiding
   expect(section.classList.contains("is-opening")).toBe(true);
 });
 it("uses the closing motion for the action bar when Back restores the summary", async () => {
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onSelect(["a"], "p1"));
   fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
   const panel = screen.getByRole("dialog", { name: "カードの詳細" });
@@ -192,7 +196,7 @@ it("names the series and the card's number under the municipality on the sheet's
   const card = data.cards.find((card) => card.id === "a")!;
   card.series = "第04弾";
   try {
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     act(() => stage.current!.onSelect(["a"], "p1"));
     const title = container.querySelector(".sheet-bar-title")!;
     expect(title.querySelector(".sheet-bar-name")!.textContent).toBe(
@@ -206,7 +210,7 @@ it("names the series and the card's number under the municipality on the sheet's
   }
 });
 it("keeps the empty map selection stable while typing in search", () => {
-  render(<App />);
+  renderReadyMap();
   fireEvent.click(screen.getByRole("button", { name: "カードを検索" }));
   const empty = stage.current!.selectedPins;
   fireEvent.change(screen.getByRole("searchbox"), {
@@ -216,7 +220,7 @@ it("keeps the empty map selection stable while typing in search", () => {
 });
 
 it("restores the search row on browser back and detail on forward", async () => {
-  const { container } = render(<App />);
+  const { container } = renderReadyMap();
   fireEvent.click(screen.getByRole("button", { name: "カードを検索" }));
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "千代田" },
@@ -240,7 +244,7 @@ it("restores the search row on browser back and detail on forward", async () => 
   });
 });
 it("restores mapFocus with popstate while leaving the URL unchanged", () => {
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onFocus({ area: "kanto", pref: "東京都" }));
   expect(stage.current!.focus).toEqual({ area: "kanto", pref: "東京都" });
   expect(history.state.mapFocus).toEqual(stage.current!.focus);
@@ -255,7 +259,7 @@ it("restores mapFocus with popstate while leaving the URL unchanged", () => {
 });
 
 it("keeps the selection, sheet and mapFocus through another screen's entries and back", async () => {
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onFocus({ area: "kanto", pref: "東京都" }));
   act(() => stage.current!.onSelect(["a", "b"], "p2"));
   fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
@@ -287,7 +291,7 @@ it("animates floating detail close for 200ms and clears a direct URL afterward",
   vi.useFakeTimers();
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   history.replaceState(null, "", "/?card=a");
-  render(<App />);
+  renderReadyMap();
   const panel = screen.getByRole("region", { name: "カードの詳細" });
   fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
   expect(panel.style.transform).toBe("translateY(100%)");
@@ -305,7 +309,7 @@ it("cancels pending sheet close when a card is selected again", () => {
   vi.useFakeTimers();
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   history.replaceState(null, "", "/?card=a");
-  render(<App />);
+  renderReadyMap();
   fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
   act(() => stage.current!.onSelect(["a"], "p1"));
   act(() => {
@@ -325,7 +329,7 @@ it("cancels a captured sheet drag when a map pin opens another card", () => {
     },
   );
   history.replaceState(null, "", "/?card=b");
-  render(<App />);
+  renderReadyMap();
   const panel = screen.getByRole("region", { name: "カードの詳細" });
   expect(within(panel).getByRole("heading", { name: "港区" })).toBeTruthy();
   const handle = panel.querySelector<HTMLElement>(".detail-actions")!;
@@ -353,7 +357,7 @@ it("cancels a captured sheet drag when a map pin opens another card", () => {
 });
 
 it("map tap anchors a multi-facility card to one pin, search resets it to all facilities", () => {
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onSelect(["a"], "p1"));
   expect(stage.current!.selectedPins).toEqual([data.pins[0]]);
   expect(location.search).toBe("?card=a");
@@ -366,7 +370,7 @@ it("map tap anchors a multi-facility card to one pin, search resets it to all fa
 });
 
 it("shared location opens a group and keeps that pin through detail and return to group", () => {
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onSelect(["a", "b"], "p2"));
   expect(screen.getByRole("listbox")).toBeTruthy();
   expect(stage.current!.selectedPins).toEqual([data.pins[1]]);
@@ -388,12 +392,12 @@ it("shared location opens a group and keeps that pin through detail and return t
 
 it("shared card URL highlights all confirmed facilities", () => {
   history.replaceState(null, "", "/?card=a");
-  render(<App />);
+  renderReadyMap();
   expect(stage.current!.selectedPins).toEqual(data.pins);
 });
 
 it("focuses the detail heading after the search exit animation completes", async () => {
-  render(<App />);
+  renderReadyMap();
   fireEvent.click(screen.getByRole("button", { name: "カードを検索" }));
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "千代田" },
@@ -419,7 +423,7 @@ it("focuses the detail heading after the search exit animation completes", async
 });
 
 it("leaves Japanese input to the keyboard's defaults", () => {
-  render(<App />);
+  renderReadyMap();
   fireEvent.click(screen.getByRole("button", { name: "カードを検索" }));
   // iOS can lose Japanese conversion when these are switched off.
   for (const name of ["autocorrect", "spellcheck", "autocapitalize"])
@@ -434,7 +438,7 @@ it("leaves Japanese input to the keyboard's defaults", () => {
   );
   expect(document.body.textContent).not.toContain("カード番号");
 });
-it("keeps search usable before readiness and tracks location acquisition", () => {
+it("tracks location acquisition on the ready map", () => {
   let success!: PositionCallback;
   const getCurrentPosition = vi.fn((callback: PositionCallback) => {
     success = callback;
@@ -443,18 +447,11 @@ it("keeps search usable before readiness and tracks location acquisition", () =>
     configurable: true,
     value: { getCurrentPosition },
   });
-  render(<App />);
-  const search = screen.getByRole<HTMLButtonElement>("button", {
-    name: "カードを検索",
-  });
+  renderReadyMap();
   const locate = screen.getByRole<HTMLButtonElement>("button", {
     name: "現在地",
   });
-  expect(search.disabled).toBe(false);
-  expect(locate.disabled).toBe(true);
-  const adapter = fakeAdapter();
-  performance.mark("map-create");
-  act(() => stage.current!.onReady(adapter));
+  expect(locate.disabled).toBe(false);
   fireEvent.click(locate);
   expect(locate.getAttribute("aria-busy")).toBe("true");
   expect(locate.disabled).toBe(true);
@@ -475,7 +472,7 @@ function failLocation(code: number) {
         error({ code, PERMISSION_DENIED: 1 } as GeolocationPositionError),
     },
   });
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onReady(fakeAdapter()));
   fireEvent.click(screen.getByRole("button", { name: "現在地" }));
 }
@@ -513,7 +510,7 @@ it("hides a temporary location failure by itself", () => {
   ).toBeNull();
 });
 it("opens a full modal, ignores map dismissal, and returns to summary with the card and focus intact", async () => {
-  const { container } = render(<App />);
+  const { container } = renderReadyMap();
   act(() => stage.current!.onSelect(["a"], "p1"));
   const panel = container.querySelector("#detail")!;
   expect(panel.classList.contains("is-summary")).toBe(true);
@@ -548,7 +545,7 @@ it("opens a full modal, ignores map dismissal, and returns to summary with the c
   expect(panel.classList.contains("is-full")).toBe(true);
 });
 it("does not interpret sheet-only history as a change to a shared-location selection", async () => {
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onSelect(["a", "b"], "p2"));
   fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
   act(() => history.back());
@@ -566,7 +563,7 @@ it("handles back even when an earlier popstate listener synchronously rerenders 
   const earlier = () => flushSync(rerenderPage);
   window.addEventListener("popstate", earlier);
   try {
-    const { rerender, container } = render(<App />);
+    const { rerender, container } = renderReadyMap();
     rerenderPage = () => rerender(<App />);
     act(() => stage.current!.onSelect(["a"], "p1"));
     fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
@@ -580,7 +577,7 @@ it("handles back even when an earlier popstate listener synchronously rerenders 
 });
 
 it("consumes full-view history before choosing a card from the shared location", async () => {
-  const { container } = render(<App />);
+  const { container } = renderReadyMap();
   act(() => stage.current!.onSelect(["a", "b"], "p2"));
   fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
   fireEvent.click(screen.getByRole("button", { name: "千代田区 a（配布中）" }));
@@ -607,7 +604,7 @@ it.each([
     data.pins.push(lid);
     const back = vi.spyOn(history, "back");
     try {
-      const { container } = render(<App />);
+      const { container } = renderReadyMap();
       performance.mark("map-create");
       act(() => stage.current!.onReady(fakeAdapter()));
       act(() => stage.current!.onSelect(["a"], "p1"));
@@ -665,7 +662,7 @@ it.each([
 
 it("defers full layout, background inert and focus until the transform ends", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
-  const { container } = render(<App />);
+  const { container } = renderReadyMap();
   act(() => stage.current!.onSelect(["a"], "p1"));
   const panel = container.querySelector<HTMLElement>("#detail")!;
   const more = screen.getByRole("button", { name: "詳細を全画面で開く" });
@@ -699,7 +696,7 @@ it("defers full layout, background inert and focus until the transform ends", as
 it("unfreezes measurement if full entry is reversed before its first frame", () => {
   vi.useFakeTimers();
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
-  render(<App />);
+  renderReadyMap();
   act(() => stage.current!.onSelect(["a"], "p1"));
   const panel = document.querySelector("#detail")!;
   fireEvent.click(screen.getByRole("button", { name: "詳細を全画面で開く" }));
@@ -719,7 +716,7 @@ it("unfreezes measurement if full entry is reversed before its first frame", () 
 
 it("keeps actions outside the moving sheet and preserves the summary DOM through expansion", () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
-  const { container } = render(<App />);
+  const { container } = renderReadyMap();
   act(() => stage.current!.onSelect(["a"], "p1"));
   const panel = container.querySelector<HTMLElement>("#detail")!;
   const more = screen.getByRole("button", { name: "詳細を全画面で開く" });
@@ -751,7 +748,7 @@ it("returns focus from the fixed action bar before collapsing it", () => {
     alternativeRaw: "",
   });
   try {
-    render(<App />);
+    renderReadyMap();
     act(() => stage.current!.onSelect(["a"], "p1"));
     const more = document.querySelector<HTMLAnchorElement>(
       ".sheet-action-bar a",
@@ -789,7 +786,7 @@ it("opens a card page's lid link with only its lid pin selected", async () => {
     alternativeRaw: "",
   });
   try {
-    render(<App />);
+    renderReadyMap();
     await waitFor(() => expect(stage.current?.selectedPins).toEqual([pin]));
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
     expect(location.search).toBe("");
@@ -813,7 +810,7 @@ it("preserves lid mode across map movement and sheet levels, and resets on new s
   };
   data.relations.push(relation);
   try {
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     performance.mark("map-create");
     act(() => stage.current!.onReady(fakeAdapter()));
     act(() => stage.current!.onSelect(["a"], "p1"));
@@ -899,7 +896,7 @@ function withCountersAndLid(run: (lid: Data["pins"][number]) => unknown) {
 it("keeps the full view and the emphasis on one pin while another counter is chosen", () =>
   withCountersAndLid(async (lid) => {
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     act(() => stage.current!.onSelect(["a"], "p1"));
     const panel = container.querySelector("#detail")!;
     const settle = () =>
@@ -932,7 +929,7 @@ it("keeps the full view and the emphasis on one pin while another counter is cho
 
 it("shows the lid from the summary, before the map is ready as well", () =>
   withCountersAndLid((lid) => {
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     act(() => stage.current!.onSelect(["a"], "p1"));
     const panel = container.querySelector("#detail")!;
     const step = screen.getByRole("button", { name: "② 蓋を訪ねる" });
@@ -952,7 +949,7 @@ it("shows the lid from the summary, before the map is ready as well", () =>
 
 it("scrolls the full view to the counters when the summary offers the other places", () =>
   withCountersAndLid(() => {
-    render(<App />);
+    renderReadyMap();
     act(() => stage.current!.onSelect(["a"], "p1"));
     const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView);
     const counters = screen.getByRole("group", { name: "窓口を選ぶ" });
@@ -968,7 +965,7 @@ it("scrolls the full view to the counters when the summary offers the other plac
 
 it("shortens the summary while the stop it shows is clipped, and not for the other stop", () =>
   withCountersAndLid(() => {
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     act(() => stage.current!.onSelect(["a"], "p1"));
     const panel = container.querySelector<HTMLElement>("#detail")!;
     const receive = screen
@@ -1010,14 +1007,14 @@ it("opens an ended card at its lid on the map as in the detail, unless a pin was
   withCountersAndLid((lid) => {
     data.cards[1].status = "ended";
     history.replaceState(null, "", "/?card=a");
-    const { container, unmount } = render(<App />);
+    const { container, unmount } = renderReadyMap();
     expect(stage.current!.selectedPins).toEqual([lid]);
     expect(
       container.querySelector(".sheet-action-bar a")?.textContent,
     ).toContain("蓋へ行く");
     unmount();
     history.replaceState(null, "", "/");
-    const tapped = render(<App />);
+    const tapped = renderReadyMap();
     act(() => stage.current!.onSelect(["a"], "p1"));
     expect(stage.current!.selectedPins).toEqual([data.pins[0]]);
     expect(
@@ -1026,7 +1023,7 @@ it("opens an ended card at its lid on the map as in the detail, unless a pin was
   }));
 
 it("puts search before the map in DOM order", () => {
-  const { container } = render(<App />);
+  const { container } = renderReadyMap();
   const bar = container.querySelector(".map-search-bar")!;
   expect(
     bar.compareDocumentPosition(container.querySelector("#map")!) &
@@ -1041,7 +1038,7 @@ it("explains an unmapped search result inside the mobile summary", () => {
       "",
       "/?card=b",
     );
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     expect(container.querySelector(".sheet-summary")?.textContent).toContain(
       "配布場所の登録なし",
     );
@@ -1055,7 +1052,7 @@ it("returns the map to distribution places on close after viewing the lid", asyn
   const old = card.lid;
   card.lid = { status: "confirmed", lat: 35.1, lng: 139.1 };
   try {
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     const select = vi.fn();
     performance.mark("map-create");
     act(() => stage.current!.onReady({ ...fakeAdapter(), select }));
@@ -1075,7 +1072,7 @@ it("returns to distribution places when browser back closes a revealed lid detai
     old = card.lid;
   card.lid = { status: "confirmed", lat: 35.1, lng: 139.1 };
   try {
-    const { container } = render(<App />);
+    const { container } = renderReadyMap();
     const select = vi.fn();
     performance.mark("map-create");
     act(() => stage.current!.onReady({ ...fakeAdapter(), select }));
@@ -1263,25 +1260,6 @@ it("uses friend records on map pins and detail after map failure without persona
   ]);
 });
 
-it("counts nothing on a friend's map until the friend's records say what to count", async () => {
-  vi.stubEnv("VITE_ACCOUNTS_ENABLED", "true");
-  document.cookie = "signed_in=1; Path=/";
-  history.replaceState(null, "", "/?friend=f1");
-  stage.current = null;
-  render(<App />);
-  await waitFor(() => expect(stage.current?.pinsLoaded).toBe(true));
-  // The friend's records wait for the map: the public cards are not theirs.
-  const kanto = screen.getByRole("button", { name: /^関東/ });
-  expect(kanto.getAttribute("aria-label")).toBe("関東");
-  expect(kanto.textContent).toBe("関東");
-  // The name is there to choose all the same.
-  fireEvent.click(kanto);
-  expect(stage.current!.focus).toEqual({ area: "kanto", pref: null });
-  expect(
-    screen.getByRole("button", { name: /^東京都/ }).getAttribute("aria-label"),
-  ).toBe("東京都");
-});
-
 // A search write waits 500ms. A move that adds an entry within that time
 // commits it to the entry it was typed on first, and back returns there.
 const cleared = (state: unknown) =>
@@ -1317,7 +1295,7 @@ it.each([
       "",
       url,
     );
-    render(<App />);
+    renderReadyMap();
     setup();
     const typedOn = history.state;
     const replace = vi.spyOn(history, "replaceState");

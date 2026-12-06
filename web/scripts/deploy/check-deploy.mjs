@@ -1,3 +1,4 @@
+import { cspFor } from "./static-headers.mjs";
 import { readFile, readdir, lstat, access } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -12,12 +13,6 @@ import {
   aboutAttributes,
   summarizeAbout,
 } from "../../src/domain/about-summary.ts";
-import {
-  mapSummaryAttributes,
-  summarizeMap,
-} from "../../src/domain/map-summary.ts";
-import { prefectures } from "../../src/prefectures.ts";
-import { checkFirstPaint } from "../build/first-paint.mjs";
 const forbiddenKeys = new Set([
   "snapshotPath",
   "snapshotSHA256",
@@ -230,21 +225,11 @@ export async function checkAuthBoundary(directory) {
         throw new Error(`Passkey code in ${page}: ${file}`);
     });
 }
-// The catalog preloads the full data, and its first view is counted from
-// those same bytes. The map reads no file for its first view: its counts are
-// in the HTML of every screen it can be switched to from (below), counted
-// from the same data, and its engine (the map's code and MapLibre) is left
-// to the import made once that view can be used.
-// `dataPath` is where the pages read the data.
-const firstViewData = { "index.html": null, "cards.html": "full.json" };
-const mapEngine = /\/(?:card-map|maplibre-gl)-[\w-]+\.js"/;
-// The map's HTML holds its search bar and the national level, to show before
-// the script has loaded (`src/pages/map/map-shell.tsx`).
-const mapShell =
-  /<div id="root"[^>]*><main class="explorer"><header class="map-search-bar"/;
-// `withHeaders`: the build ships `_headers` (real-data builds), whose CSP
-// has to allow the map's own script and style and the basemap it warms its
-// connections to. A fixture build has none, and is checked without.
+// The map preloads the pins its fetch reads (a card's details and the search
+// index wait to be asked for) and names its code for the browser to fetch with the HTML; the catalog
+// preloads the full data, and its first view is counted from those same
+// bytes. `dataPath` is where the pages read the data.
+const firstViewData = { "index.html": "pins.json", "cards.html": "full.json" };
 export async function checkFirstView(
   directory,
   dataPath,
@@ -254,6 +239,15 @@ export async function checkFirstView(
   const headers = withHeaders
     ? await readFile(resolve(root, "_headers"), "utf8")
     : undefined;
+  if (headers !== undefined) {
+    const policy = cspFor(headers, "/");
+    if (
+      !policy ||
+      policy.includes(",") ||
+      /^\s*!\s*Content-Security-Policy/im.test(headers)
+    )
+      throw new Error("_headers: expected one CSP for the map");
+  }
   const connect =
     headers === undefined
       ? undefined
@@ -266,11 +260,9 @@ export async function checkFirstView(
       ].map(([tag]) => tag);
     const preloads = links("preload").filter((tag) => /\bas="fetch"/.test(tag));
     if (
-      file === null
-        ? preloads.length !== 0
-        : preloads.length !== 1 ||
-          !preloads[0].includes(` href="${dataPath}/${file}"`) ||
-          !/\bcrossorigin\b/.test(preloads[0])
+      preloads.length !== 1 ||
+      !preloads[0].includes(` href="${dataPath}/${file}"`) ||
+      !/\bcrossorigin\b/.test(preloads[0])
     )
       throw new Error(`${page}: preload of ${dataPath}`);
     for (const tag of links("preconnect")) {
@@ -279,12 +271,6 @@ export async function checkFirstView(
         throw new Error(`${page}: preconnect to ${origin}`);
     }
     if (page === "index.html") {
-      if (links("modulepreload").some((tag) => mapEngine.test(tag)))
-        throw new Error(`${page}: modulepreload of the map engine`);
-      if (!mapShell.test(html))
-        throw new Error(`${page}: no search bar before the script`);
-      // The national level drawn by the HTML alone, which the CSP allows.
-      checkFirstPaint(html, { headers });
       continue;
     }
     const dataHref = `${dataPath}/${file}`;
@@ -296,20 +282,17 @@ export async function checkFirstView(
     if (!html.includes(` ${summary}>`))
       throw new Error(`${page}: summary differs from ${dataHref}`);
   }
-  // Every screen carries about's numbers for a switch to about, and the
-  // map's counts and detail files for a switch to the map, counted from the
-  // data the pages read.
-  const data = JSON.parse(
-    await readFile(resolve(root, `.${dataPath}/full.json`)),
+  // Every screen carries about's numbers for a switch to about, counted from
+  // the data the pages read.
+  const about = aboutAttributes(
+    summarizeAbout(
+      JSON.parse(await readFile(resolve(root, `.${dataPath}/full.json`))),
+    ),
   );
-  const about = aboutAttributes(summarizeAbout(data));
-  const counts = mapSummaryAttributes(summarizeMap(data));
   for (const page of Object.keys(screenPages)) {
     const html = await readFile(resolve(root, page), "utf8");
     if (!html.includes(`<div id="root" ${about}`))
       throw new Error(`${page}: about summary differs from ${dataPath}`);
-    if (!html.includes(` ${counts}`))
-      throw new Error(`${page}: map summary differs from ${dataPath}`);
   }
 }
 /**
@@ -374,8 +357,7 @@ export async function checkDeploy(directory = "dist") {
       )
         throw new Error("Hash mismatch: " + relative(root, copy));
   }
-  // The map asks for a chosen card's prefecture by the list in its pins, and
-  // for any prefecture's facilities.
+  // The map asks for a chosen card's prefecture by the list in its pins.
   const { shards } = JSON.parse(
     await readFile(resolve(root, "data/pins.json"), "utf8"),
   );
@@ -384,7 +366,6 @@ export async function checkDeploy(directory = "dist") {
     "pins.json",
     "search.json",
     ...shards.map((shard) => `detail-${shard}.json`),
-    ...prefectures.map((pref) => `places-${pref.code}.json`),
   ])
     if (!manifest.files[name]) throw new Error("Not in the manifest: " + name);
   await checkFirstView(root, `/data-v/${dataVersion(manifestBytes)}`);

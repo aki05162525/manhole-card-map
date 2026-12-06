@@ -21,8 +21,7 @@ let App: typeof import("./app").App;
 type Route = import("../shared/browser/app-history").HistoryRoute;
 let screens: Record<Route, ComponentType>;
 
-// The map component stands in for MapLibre: a mount is a map screen's
-// stage, whose engine is read once `start` says.
+// The map component stands in for MapLibre: a mount is a map created.
 const stage = vi.hoisted(() => ({
   current: null as ComponentProps<typeof MapStage> | null,
   created: 0,
@@ -31,6 +30,10 @@ const stage = vi.hoisted(() => ({
 vi.mock("../features/map/map-stage", () => ({
   MapStage: (props: ComponentProps<typeof MapStage>) => {
     stage.current = props;
+    const { pinsLoaded, onReady } = props;
+    useEffect(() => {
+      if (pinsLoaded) onReady(fakeAdapter());
+    }, [pinsLoaded, onReady]);
     useEffect(() => {
       stage.created++;
       return () => {
@@ -39,7 +42,6 @@ vi.mock("../features/map/map-stage", () => ({
     }, []);
     return null;
   },
-  readMapEngine: () => Promise.resolve(),
 }));
 vi.mock("../shared/browser/painted", () => ({
   painted: () => Promise.resolve(),
@@ -384,7 +386,6 @@ it("recovers the catalog with its retry button after malformed public data", asy
 
 it("reads the whole data for the catalog only on the switch to it, and no details for the map", async () => {
   start("map", "/");
-  await startMap();
   await waitFor(() => expect(stage.current?.pinsLoaded).toBe(true));
   await follow("一覧");
   await waitFor(() => expect(route()).toBe("catalog"));
@@ -406,7 +407,6 @@ it("draws the map from the whole data the catalog has read, after the map's pins
       : served(url, init),
   );
   start("map", "/");
-  await startMap();
   await screen.findByText(/地図のピンを読み込めませんでした/);
   await follow("一覧");
   await waitFor(() => expect(route()).toBe("catalog"));
@@ -812,15 +812,8 @@ function passkeys() {
 }
 const pinIds = () => stage.current!.pins.map((pin) => pin.id);
 /** The map has drawn: what the records wait for. */
-/** A wheel on the drawing before the map asks for the map that moves. */
-async function startMap() {
-  await waitFor(() => expect(stage.current).not.toBeNull());
-  const drawing = document.querySelector(".level-stage");
-  if (drawing) fireEvent.wheel(drawing);
-  await waitFor(() => expect(stage.current?.start).toBe(true));
-}
 async function mapReady() {
-  await startMap();
+  await waitFor(() => expect(stage.current).not.toBeNull());
   const adapter = fakeAdapter();
   act(() => stage.current!.onReady(adapter));
 }

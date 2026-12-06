@@ -112,7 +112,24 @@ try {
     });
     await enableMapDiagnostics(ctx);
     const page = await ctx.newPage();
-    await page.goto(origin);
+    const styleRequest = page.waitForRequest("**/map-style.json");
+    const style = Promise.withResolvers();
+    await page.route("**/map-style.json", async (route) => {
+      await style.promise;
+      await route.continue();
+    });
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await styleRequest;
+    await page
+      .getByRole("status")
+      .filter({ hasText: "地図を読み込んでいます" })
+      .waitFor();
+    assert.equal(await page.locator(".maplibregl-canvas").isVisible(), false);
+    assert.equal(
+      await page.getByRole("button", { name: "カードを検索" }).count(),
+      0,
+    );
+    style.resolve();
     await page.waitForFunction(() => window.mapDiagnostics?.metrics.ready > 0);
     await page.getByRole("link", { name: "このサイトについて" }).waitFor();
     const search = page.getByRole("searchbox");

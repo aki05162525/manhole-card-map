@@ -14,7 +14,6 @@ import type { CardMapProps } from "./card-map";
 import type { Adapter } from "./types";
 import type { Pin } from "../../domain/types";
 import type { Bounds } from "../../prefectures";
-import type { StageView } from "./stage-camera";
 import { painted } from "../../shared/browser/painted";
 import {
   levelCamera,
@@ -30,7 +29,6 @@ import {
   PIN_LID,
   PIN_PLACE,
   PIN_RECEIPT,
-  POINTS,
   createMapResources,
   installMapResources,
   repaintMapResources,
@@ -105,12 +103,6 @@ function trackLevelZoom(
     openedZoom = map.cameraForBounds(bounds, options)?.zoom ?? Infinity;
     map.fitBounds(bounds, { ...options, duration }, appMove);
   };
-  /** Opens a level at the view a drawing of it showed. */
-  const jumpLevel = (level: MapFocus, view: StageView) => {
-    openedKey = openedKeyFor(level);
-    openedZoom = view.zoom;
-    map.jumpTo({ center: view.center, zoom: view.zoom }, appMove);
-  };
   const zoomOut = (event: { type: string; fromApp?: boolean }) => {
     const focus = getFocus();
     const zoom = map.getZoom();
@@ -134,7 +126,6 @@ function trackLevelZoom(
   map.on("zoom", zoomOut);
   return {
     fitLevel,
-    jumpLevel,
     stop: () => {
       map.off("zoom", zoomOut);
     },
@@ -257,11 +248,7 @@ export function createMapRuntime(
     };
     map.on("zoom", applyLevel);
     cleanup.push(() => map.off("zoom", applyLevel));
-    const {
-      fitLevel,
-      jumpLevel,
-      stop: stopLevelZoom,
-    } = trackLevelZoom(
+    const { fitLevel, stop: stopLevelZoom } = trackLevelZoom(
       map,
       readProps,
       () => focus,
@@ -300,13 +287,10 @@ export function createMapRuntime(
       const turn = ++selecting;
       const move = ++moving;
       if (!pins.length) return;
-      // A facility chosen on the drawing in front of the map is where it is
-      // drawn: the map is at the drawing's view (below) and stays.
-      const drawn = !!callbacks.current.stageView;
       const go = () => {
         if (disposed || hidden || turn !== selecting) return;
         cancelRingAnimation = animateSelectionRing(map, duration() === 0);
-        if (drawn || move !== moving) return;
+        if (move !== moving) return;
         const lngs = pins.map((p) => p.lng),
           lats = pins.map((p) => p.lat);
         // Keep the camera independent of the sheet layout, which never resizes the map.
@@ -364,26 +348,12 @@ export function createMapRuntime(
       diagnostics: diagnostics?.mapDiagnostics(map, () => disposed, duration),
     };
     currentAdapter = adapter;
-    // The map is handed over once what its level shows can be pressed. The
-    // counts wait for the whole view: until then the same choices are offered
-    // in front of the map (level-stage.tsx), and the basemap appears whole.
-    // A prefecture's pins, or a selection's, are what the user waits for:
-    // they are handed over as soon as they are drawn and can be hit, while
-    // the basemap's tiles still load behind them.
-    const pinsDrawn = () => {
-      const { focus, selectedPins } = callbacks.current;
-      return (
-        (focus.pref !== null || selectedPins.length > 0) &&
-        map.queryRenderedFeatures({ layers: POINTS }).length > 0
-      );
-    };
     // Behind another screen the map is not handed over: the props it would
     // open at are not synced meanwhile. Shown again, it is repainted (map-
     // layers), and the next frame opens it at the latest ones.
-    const ready = (event: { type: string }) => {
+    const ready = () => {
       if (initialized || disposed || hidden || !map.isSourceLoaded(SOURCE))
         return;
-      if (event.type !== "idle" && !pinsDrawn()) return;
       initialized = true;
       stopReady();
       // A selection made before the map was ready owns the camera; so does a
@@ -392,8 +362,7 @@ export function createMapRuntime(
       // pins that arrived after the map was created do not move it; the padding
       // is measured again in case a panel changed meanwhile.
       const initial = callbacks.current;
-      if (initial.stageView) jumpLevel(initial.focus, initial.stageView);
-      else if (!initial.selectedPins.length && !focusedBeforeReady) {
+      if (!initial.selectedPins.length && !focusedBeforeReady) {
         const { bounds, ...options } = levelCamera(
           frame(),
           initial.focus,
@@ -426,10 +395,8 @@ export function createMapRuntime(
     };
     const stopReady = () => {
       map.off("idle", ready);
-      map.off("render", ready);
     };
     map.on("idle", ready);
-    map.on("render", ready);
     cleanup.push(stopReady);
     const retheme = (next: boolean) => {
       dark = next;
@@ -474,16 +441,6 @@ export function createMapRuntime(
       }
       if (!previous || previous.focus !== props.focus)
         adapter.focus(props.focus);
-      // Behind a drawing still in use, the map follows its view, so that it
-      // replaces the drawing where the drawing was left.
-      if (
-        initialized &&
-        props.stageView &&
-        previous?.stageView !== props.stageView
-      ) {
-        moving++;
-        jumpLevel(props.focus, props.stageView);
-      }
       applyLevel();
       previous = props;
     };

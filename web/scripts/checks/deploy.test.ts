@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -28,31 +28,13 @@ import {
   aboutAttributes,
   summarizeAbout,
 } from "../../src/domain/about-summary.ts";
-import {
-  mapSummaryAttributes,
-  summarizeMap,
-} from "../../src/domain/map-summary.ts";
-import { prefectures } from "../../src/prefectures.ts";
 import { checkAccess, retrying, smokeDeploy } from "../deploy/smoke-deploy.mjs";
-import {
-  buildStageScript,
-  cspFor,
-  inlineHashes,
-  withCspHashes,
-} from "../build/first-paint.mjs";
-import { renderMapShell } from "../../src/pages/map/map-shell";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const full = JSON.stringify(fixtureData);
 // The map's pins name the prefectures whose details there are.
 let pinsFile = JSON.stringify({ shards: ["13"] });
-const dataNames = [
-  "detail-13",
-  "full",
-  "pins",
-  "search",
-  ...prefectures.map((pref) => `places-${pref.code}`),
-];
+const dataNames = ["detail-13", "full", "pins", "search"];
 const content = (name: string) =>
   name === "full" ? full : name === "pins" ? pinsFile : "{}";
 const manifestBody = (extra: object = {}) =>
@@ -62,38 +44,24 @@ const manifestBody = (extra: object = {}) =>
     ),
     ...extra,
   });
-// The catalog starts the page's own fetch with the HTML; the map reads no
-// file for its first view, and leaves its engine to a later import.
+// The map and the catalog start the pages' own fetch with the HTML; the map
+// names its code too.
 const generation = () => `/data-v/${dataVersion(manifestBody())}`;
 const preload = (href = `${generation()}/full.json`) =>
   `<link rel="preload" as="fetch" href="${href}" crossorigin>`;
-// The map's screen; its engine is left to the import in that code.
-const mapCode = ["/m/map-screen-abc.js"];
-const mapEngine = ["/m/card-map-abc.js", "/m/maplibre-gl-abc.js"];
+// MapLibre is left to the import in the map's code.
+const mapEngine = "/m/maplibre-gl-abc.js";
 const modulepreload = (href: string) =>
   `<link rel="modulepreload" href="${href}" crossorigin>`;
-// Every screen's HTML carries the about page's numbers for a switch to it,
-// and the map's counts for a switch to the map.
-const aboutRoot = (source = fixtureData, content = "", extra = "") =>
-  `<div id="root" ${aboutAttributes(summarizeAbout(source))}${extra}>${content}</div>`;
-// The map's counts, from the data the pages read.
-const mapCounts = (source = fixtureData) =>
-  ` ${mapSummaryAttributes(summarizeMap(source))}`;
-// The map's HTML holds its search bar and the national level, placed by its
-// own script and styled by its own rules, to show before the page's script.
-const mapShell = renderMapShell(summarizeMap(fixtureData).counts);
-let stageScript = "";
-beforeAll(async () => {
-  stageScript = await buildStageScript("fixture");
-}, 30_000);
-const screenPage = (counts = mapCounts()) =>
-  `<!doctype html>${aboutRoot(fixtureData, "", counts)}`;
-const mapPage = (code = mapCode, shell = mapShell, counts = mapCounts()) =>
-  `<!doctype html><head>${code.map(modulepreload).join("")}<style>.level-stage{position:absolute}</style></head><body>${aboutRoot(fixtureData, shell, counts)}<script>${stageScript}</script></body>`;
+// Every screen's HTML carries the about page's numbers for a switch to it.
+const aboutRoot = (source = fixtureData, content = "") =>
+  `<div id="root" ${aboutAttributes(summarizeAbout(source))}>${content}</div>`;
+const mapPage = (path = generation()) =>
+  `<!doctype html>${preload(`${path}/pins.json`)}${aboutRoot(fixtureData, '<p role="status">地図を読み込んでいます</p>')}`;
 const cardsPage = (source = fixtureData, href?: string) =>
   `<!doctype html>${preload(href)}<div id="root" ${aboutAttributes(
     summarizeAbout(fixtureData),
-  )}${mapCounts()} ${embedCatalogSummary(
+  )} ${embedCatalogSummary(
     "data-catalog-summary",
     summarizeCatalog(source),
   )}></div>`;
@@ -106,14 +74,13 @@ async function build() {
   dist = await mkdtemp(join(tmpdir(), "deploy-check-"));
   await mkdir(join(dist, "data"));
   await mkdir(join(dist, "m"));
-  for (const file of [...mapCode, ...mapEngine])
-    await writeFile(join(dist, file), "export {};");
-  await writeFile(join(dist, "about.html"), screenPage());
+  await writeFile(join(dist, mapEngine), "export {};");
+  await writeFile(join(dist, "about.html"), `<!doctype html>${aboutRoot()}`);
   await writeFile(join(dist, "404.html"), "<!doctype html>");
   await writeFile(join(dist, "cards.html"), cardsPage());
-  await writeFile(join(dist, "account.html"), screenPage());
+  await writeFile(join(dist, "account.html"), `<!doctype html>${aboutRoot()}`);
   await writeFile(join(dist, "terms.html"), "<!doctype html>");
-  await writeFile(join(dist, "friends.html"), screenPage());
+  await writeFile(join(dist, "friends.html"), `<!doctype html>${aboutRoot()}`);
   await mkdir(join(dist, "friends"));
   await writeFile(join(dist, "friends/invite.html"), "<!doctype html>");
   for (const name of dataNames)
@@ -125,11 +92,9 @@ async function build() {
   await writeMap(mapPage());
   await writeFile(join(dist, ".assetsignore"), "*.br\n*.gz\n");
 }
-// The map's HTML, with the CSP allowing its own script and style as the
-// build writes it.
 async function writeMap(html: string) {
   await writeFile(join(dist, "index.html"), html);
-  await writeFile(join(dist, "_headers"), csp(html));
+  await writeFile(join(dist, "_headers"), csp());
 }
 beforeEach(build);
 afterEach(async () => {
@@ -140,10 +105,6 @@ afterEach(async () => {
 test("accepts a complete real-data build", async () => {
   await expect(checkDeploy(dist)).resolves.toBeUndefined();
 });
-test("rejects a screen the map can be switched to without the map's counts", async () => {
-  await writeFile(join(dist, "about.html"), screenPage(""));
-  await expect(checkDeploy(dist)).rejects.toThrow("about.html: map summary");
-});
 test("rejects a catalog first view counted from other data", async () => {
   await writeFile(
     join(dist, "cards.html"),
@@ -151,89 +112,38 @@ test("rejects a catalog first view counted from other data", async () => {
   );
   await expect(checkDeploy(dist)).rejects.toThrow("cards.html: summary");
 });
-test("rejects a catalog preloading data other than the generation the pages read", async () => {
-  await writeFile(
-    join(dist, "cards.html"),
-    cardsPage(fixtureData, "/data/full.json"),
-  );
-  await expect(checkDeploy(dist)).rejects.toThrow("cards.html: preload");
-});
-test.each(["pins", "full", "search"])(
-  "rejects a map preloading %s.json before its first view",
-  async (name) => {
+test.each(["index.html", "cards.html"])(
+  "rejects %s preloading data other than the generation the pages read",
+  async (page) => {
     await writeFile(
-      join(dist, "index.html"),
-      mapPage().replace(
-        "<link",
-        `${preload(`${generation()}/${name}.json`)}<link`,
-      ),
+      join(dist, page),
+      page === "cards.html"
+        ? cardsPage(fixtureData, "/data/full.json")
+        : mapPage("/data"),
     );
-    await expect(checkDeploy(dist)).rejects.toThrow("index.html: preload");
+    await expect(checkDeploy(dist)).rejects.toThrow(`${page}: preload`);
   },
 );
-test.each(mapEngine)(
-  "rejects a map that names %s of its engine in its HTML",
-  async (file) => {
-    await writeFile(join(dist, "index.html"), mapPage([...mapCode, file]));
-    await expect(checkDeploy(dist)).rejects.toThrow(
-      "index.html: modulepreload of the map engine",
-    );
-  },
-);
-test("rejects a map whose counts are of other data", async () => {
-  await writeFile(
-    join(dist, "index.html"),
-    mapPage(mapCode, mapShell, mapCounts({ ...fixtureData, pins: [] })),
-  );
-  await expect(checkDeploy(dist)).rejects.toThrow(
-    "index.html: map summary differs",
-  );
-});
 test.each([
-  ["nothing", ""],
-  ["the screen without its search bar", '<main class="explorer"></main>'],
-])("rejects a map whose HTML shows %s before its script", async (_, shell) => {
-  await writeFile(join(dist, "index.html"), mapPage(mapCode, shell));
-  await expect(checkDeploy(dist)).rejects.toThrow(
-    "index.html: no search bar before the script",
-  );
-});
-test("rejects a map whose own script does not draw its national level", async () => {
-  await writeMap(
-    mapPage().replace(/<script>[\s\S]*<\/script>/, "<script>void 0</script>"),
-  );
-  await expect(checkDeploy(dist)).rejects.toThrow(
-    "index.html: its script did not place the national level",
-  );
-});
-test("rejects a CSP of the map's own beside the one every page has", async () => {
-  // What Cloudflare answers with both policies for (first-paint.mjs).
-  await writeFile(
-    join(dist, "_headers"),
-    `${csp()}/\n  ! Content-Security-Policy\n  Content-Security-Policy: ${policy}\n`,
-  );
-  await expect(checkDeploy(dist)).rejects.toThrow("_headers: a detached CSP");
-});
-test("rejects a map whose CSP blocks its own script", async () => {
-  await writeFile(
-    join(dist, "_headers"),
-    csp().replace(/script-src 'self'[^;]*/g, "script-src 'self'"),
-  );
-  await expect(checkDeploy(dist)).rejects.toThrow(
-    "_headers: the CSP blocks the map's own script",
-  );
+  ["the full data", `<!doctype html>${preload()}`],
+  [
+    "the search index, which waits for the search",
+    mapPage().replace(
+      "<link",
+      `${preload(`${generation()}/search.json`)}<link`,
+    ),
+  ],
+])("rejects a map preloading %s", async (_name, html) => {
+  await writeFile(join(dist, "index.html"), html);
+  await expect(checkDeploy(dist)).rejects.toThrow("index.html: preload");
 });
 const preconnect = (origin: string) =>
   `<link rel="preconnect" href="${origin}" crossorigin>`;
-// The map's own script and style are allowed by their hashes.
-const policy = `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://basemaps.cartocdn.com https://tiles.basemaps.cartocdn.com; frame-ancestors 'none'`;
-const csp = (html = mapPage()) =>
-  withCspHashes(
-    `/*\n  Content-Security-Policy: ${policy}\n/\n  Referrer-Policy: no-referrer\n/cards\n  Referrer-Policy: no-referrer\n`,
-    inlineHashes(html),
-  );
+const policy =
+  "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://basemaps.cartocdn.com https://tiles.basemaps.cartocdn.com; frame-ancestors 'none'";
+const csp = () => `/*\n  Content-Security-Policy: ${policy}\n`;
 // What Workers Static Assets serves without `_headers`, or with one that
-// a later step emptied: no CSP to allow the map's own script.
+// a later step emptied: no CSP on the response.
 test.each(["_headers", ".assetsignore"])(
   "rejects a real-data build without %s",
   async (name) => {
@@ -243,9 +153,7 @@ test.each(["_headers", ".assetsignore"])(
 );
 test("rejects an empty _headers instead of skipping the map's CSP", async () => {
   await writeFile(join(dist, "_headers"), "");
-  await expect(checkDeploy(dist)).rejects.toThrow(
-    "_headers: the CSP blocks the map's own script",
-  );
+  await expect(checkDeploy(dist)).rejects.toThrow("_headers: expected one CSP");
 });
 test.each([
   ["https://basemaps.cartocdn.com", true],
@@ -278,7 +186,7 @@ test("rejects the catalog preconnecting to the basemap", async () => {
 test("rejects the catalog naming the map's code", async () => {
   await writeFile(
     join(dist, "cards.html"),
-    cardsPage().replace("<div", `${modulepreload(mapEngine[1])}<div`),
+    cardsPage().replace("<div", `${modulepreload(mapEngine)}<div`),
   );
   await expect(checkDeploy(dist)).rejects.toThrow("Catalog map dependency");
 });
@@ -413,7 +321,7 @@ const apiHeaders = {
   "referrer-policy": "same-origin",
 };
 // The one policy the build wrote for the map (`_headers`).
-const siteCsp = () => cspFor(csp(), "/");
+const siteCsp = () => policy;
 // The screens of one document carry the same protection (SE-1).
 const screenHeaders = {
   "referrer-policy": "no-referrer",
@@ -498,18 +406,12 @@ test("rejects a deploy that answers the map with a second policy", async () => {
     "/: content-security-policy",
   );
 });
-// The response's CSP is the one the build wrote: another hash, a dropped
-// style hash or a second policy (whatever it starts with) blocks the map.
+// A changed or additional policy makes the response differ from the build.
 test.each([
   [
-    "another script hash",
+    "a changed script policy",
     (policy: string) =>
-      policy.replace(/(script-src 'self') 'sha256-[^']+'/, "$1 'sha256-other'"),
-  ],
-  [
-    "no style hash",
-    (policy: string) =>
-      policy.replace(/(style-src 'self') 'sha256-[^']+'/, "$1"),
+      policy.replace("script-src 'self'", "script-src 'none'"),
   ],
   [
     "a second policy of another directive",
@@ -1188,7 +1090,7 @@ test("allows passkey code on the account page", async () => {
   await mkdir(join(dist, "assets"));
   await writeFile(
     join(dist, "account.html"),
-    `<script type="module" blocking="render" src="/assets/account.js"></script>${aboutRoot(fixtureData, "", mapCounts())}`,
+    `<script type="module" blocking="render" src="/assets/account.js"></script>${aboutRoot()}`,
   );
   await writeFile(
     join(dist, "assets/account.js"),

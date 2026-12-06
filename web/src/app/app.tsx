@@ -26,7 +26,7 @@ import { leaveScreen, enterScreen, type Kept } from "./screen-focus";
 import { landing, switchLink, switchRoute } from "./screen-links";
 import { ScreenSlot, ScreenBoundary } from "./screen-slot";
 import { kept, loadScreen, type Screen, type Screens } from "./screens";
-import { START_FAILED } from "../pages/map/early-choice";
+import { openMapCatalog } from "../pages/map/open-map-catalog";
 
 /**
  * The map, catalog, friends, account and about screens share one document once
@@ -295,26 +295,10 @@ export function startScreens(
     );
     return;
   }
-  // The map's HTML draws its first view itself (`pages/map/first-stage.ts`),
-  // and this render replaces it. Should the map not draw, before or after,
-  // the HTML's drawing is put back and told, to lead to the list of cards:
-  // no screen is left that nothing on it can be used.
-  const drawn = [...element.childNodes];
-  let failed = false;
-  const putBack = () => {
-    if (failed) return;
-    failed = true;
-    // Once React has finished with the failed render.
-    queueMicrotask(() => {
-      root.unmount();
-      element.replaceChildren(...drawn);
-      dispatchEvent(new Event(START_FAILED));
-    });
-  };
   const root = createRoot(element, {
     onUncaughtError(error) {
       reportError(error);
-      putBack();
+      openMapCatalog();
     },
   });
   root.render(
@@ -322,7 +306,7 @@ export function startScreens(
       initial={route}
       screens={{ [route]: screen }}
       meta={meta}
-      onFailed={putBack}
+      onFailed={openMapCatalog}
     />,
   );
 }
