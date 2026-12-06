@@ -193,11 +193,11 @@ export async function checkCardsPage(browser, origin) {
   assert.equal(new URL(page.url()).search, "");
   fail = true;
   await page.reload();
-  await page.getByRole("button", { name: "再読み込み", exact: true }).waitFor();
+  await page.getByRole("button", { name: "再試行", exact: true }).waitFor();
   assert.equal(await page.locator(".catalog-row").count(), 0);
   assert.equal(await page.locator(".catalog-results").count(), 0);
   fail = false;
-  await page.getByRole("button", { name: "再読み込み", exact: true }).click();
+  await page.getByRole("button", { name: "再試行", exact: true }).click();
   await page.getByRole("region", { name: "地域から選ぶ" }).waitFor();
   console.log(
     "PASS: loading, failure/retry, fixture warning, 47 prefectures/other, scoped search, 50-row pagination, rows to card pages and back, old detail and prefecture URLs, history/mapFocus and popstate",
