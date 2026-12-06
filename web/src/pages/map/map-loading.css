@@ -1,0 +1,13 @@
+.explorer[inert] {
+  visibility: hidden;
+}
+
+.map-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+}

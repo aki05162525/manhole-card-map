@@ -67,14 +67,12 @@ export async function smokeDeploy(env = process.env, request = fetch) {
   }
   // Loaded here: the workflow's `access` job checks out this file alone.
   const { dataVersion } = await import("../build/data-version.ts");
-  const { cspFor } = await import("../build/first-paint.mjs");
+  const { cspFor } = await import("./static-headers.mjs");
   const dist = env.DEPLOY_DIST || "dist";
   const versioned = `/data-v/${dataVersion(
     await readFile(resolve(dist, "data/manifest.json")),
   )}/full.json`;
-  // The one policy the build wrote for the map, its own script and style
-  // allowed by their hashes: any other (a second policy beside it, whatever
-  // it starts with) would block them.
+  // The served map must carry the same single policy as the build.
   const mapPolicy = cspFor(
     await readFile(resolve(dist, "_headers"), "utf8"),
     "/",

@@ -13,8 +13,8 @@
    Map overrides name the element when they need to outweigh the detail rules. */
 @import "./explorer.css";
 @import "./map-overlays.css";
-@import "./level-stage.css";
 @import "./map-status.css";
+@import "./map-loading.css";
 @import "./detail-sheet.css";
 @import "./map-controls.css";
 

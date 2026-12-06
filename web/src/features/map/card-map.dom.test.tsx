@@ -184,16 +184,7 @@ test("selection before style readiness owns the camera and ready fires once", ()
   act(() => fake.emit("zoomstart", { originalEvent: {} }));
   expect(selected.onDismiss).toHaveBeenCalledTimes(1);
 });
-test("the pins are installed once the style has loaded, before the basemap's first tiles", () => {
-  const fake = fakeMapLibre();
-  context.map = fake.maplibre;
-  context.isStyleLoaded = true;
-  render(<CardMap {...props()} />);
-  expect(fake.sources.get("card-pins")?.setData).toHaveBeenLastCalledWith(
-    pinsGeoJSON([pin]),
-  );
-});
-test("a prefecture's map is handed over when its pins are drawn, while the basemap still loads", () => {
+test("a prefecture waits for the basemap even when its pins are already drawn", () => {
   const { fake, initial } = shown(undefined, {
     focus: focusForPrefTap("東京都"),
   });
@@ -202,7 +193,7 @@ test("a prefecture's map is handed over when its pins are drawn, while the basem
   expect(initial.onReady).not.toHaveBeenCalled();
   fake.draw("card-pins-place", [pinAt(100, 100)]);
   act(() => fake.emit("render"));
-  expect(initial.onReady).toHaveBeenCalledTimes(1);
+  expect(initial.onReady).not.toHaveBeenCalled();
   act(() => {
     fake.emit("render");
     fake.emit("idle");
@@ -1642,37 +1633,6 @@ test("an image the style has lost meanwhile is not removed again when the map go
   expect(fake.images.size).toBe(0);
 });
 
-test("opens at the view of the drawing it replaces, the facility chosen there left where it was drawn", async () => {
-  const focus = focusForPrefTap("東京都");
-  const stageView = { center: [139.6, 35.7] as [number, number], zoom: 11.3 };
-  const { fake, initial, view } = shown(undefined, {
-    focus,
-    selectedPins: [pin],
-    stageView,
-  });
-  expect(
-    context.options.createOptions?.(document.createElement("div")),
-  ).toEqual(stageView);
-  act(() => fake.emit("idle"));
-  expect(initial.onReady).toHaveBeenCalledOnce();
-  expect(fake.map.jumpTo).toHaveBeenCalledWith(stageView, { fromApp: true });
-  // The selection is drawn, and the camera stays where the drawing was.
-  expect(fake.sources.get("card-selected")!.setData).toHaveBeenLastCalledWith(
-    pinsGeoJSON([pin]),
-  );
-  expect(fake.map.fitBounds).not.toHaveBeenCalled();
-  // A choice on the map after it moves to it as before.
-  view.rerender(
-    <CardMap
-      {...initial}
-      stageView={null}
-      selectedPins={[{ ...pin, id: "q" }]}
-    />,
-  );
-  await act(async () => {});
-  expect(fake.map.fitBounds).toHaveBeenCalledOnce();
-});
-
 test("a choice on the map it has handed over is drawn at once, and the camera goes to it after the next frame", async () => {
   const { fake, initial, view } = shown();
   act(() => fake.emit("idle"));
@@ -1686,24 +1646,4 @@ test("a choice on the map it has handed over is drawn at once, and the camera go
   await act(async () => {});
   expect(fake.map.fitBounds).toHaveBeenCalledTimes(before + 1);
   expect(fake.map.fitBounds.mock.lastCall?.[1]).toMatchObject({ maxZoom: 15 });
-});
-
-test("ready behind a drawing still shown, follows its view and leaves a choice made on it where it is", async () => {
-  const focus = focusForPrefTap("東京都");
-  const drawn = { center: [139.6, 35.7] as [number, number], zoom: 11.3 };
-  const { fake, initial, view } = shown(undefined, { focus, stageView: drawn });
-  act(() => fake.emit("idle"));
-  // Dragged on the drawing: the map behind it goes along.
-  const moved = { center: [139.4, 35.6] as [number, number], zoom: 12 };
-  view.rerender(<CardMap {...initial} stageView={moved} />);
-  expect(fake.map.jumpTo).toHaveBeenLastCalledWith(moved, { fromApp: true });
-  const before = fake.map.fitBounds.mock.calls.length;
-  view.rerender(
-    <CardMap {...initial} stageView={moved} selectedPins={[pin]} />,
-  );
-  await act(async () => {});
-  expect(fake.sources.get("card-selected")!.setData).toHaveBeenLastCalledWith(
-    pinsGeoJSON([pin]),
-  );
-  expect(fake.map.fitBounds).toHaveBeenCalledTimes(before);
 });

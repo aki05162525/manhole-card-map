@@ -5,7 +5,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps, ComponentType } from "react";
@@ -13,12 +12,6 @@ import type { Data } from "../../domain/types";
 import type { MapStage } from "../../features/map/map-stage";
 import { fakeAdapter } from "../../features/map/fake-adapter";
 import { publicViews } from "../../domain/public-views";
-import { mapSummaryAttributes, summarizeMap } from "../../domain/map-summary";
-
-// The map's first view reads no file: its counts are in the HTML. A
-// prefecture chosen asks for its facilities, the map engine for every pin
-// (pins.json), a chosen pin or card for its prefecture's details, and the
-// search for the national index; each arrives when the test says.
 const stage = vi.hoisted(() => ({
   current: null as ComponentProps<typeof MapStage> | null,
 }));
@@ -27,13 +20,6 @@ vi.mock("../../features/map/map-stage", () => ({
     stage.current = props;
     return null;
   },
-  readMapEngine: () => Promise.resolve(),
-}));
-// Never painted unless a test says so: the map engine then never starts on
-// its own.
-const paint = vi.hoisted(() => ({ done: false }));
-vi.mock("../../shared/browser/painted", () => ({
-  painted: () => (paint.done ? Promise.resolve() : new Promise<void>(() => {})),
 }));
 const reloadPage = vi.hoisted(() => vi.fn());
 vi.mock("../../shared/browser/reload-page", () => ({ reloadPage }));
@@ -108,7 +94,6 @@ const full: Data = {
 // What the build serves from this data (`scripts/build/served-data.ts`).
 const files = publicViews(full);
 const PINS = "/data/pins.json",
-  TOKYO_PLACES = "/data/places-13.json",
   SEARCH = "/data/search.json",
   TOKYO = "/data/detail-13.json",
   OSAKA_FILE = "/data/detail-27.json";
@@ -119,13 +104,8 @@ let App: ComponentType;
 
 beforeEach(async () => {
   vi.resetModules();
-  // The counts the build writes on the map's root (`vite.config.ts`).
-  const root = document.createElement("div");
-  root.innerHTML = `<div id="root" ${mapSummaryAttributes(summarizeMap(full))}></div>`;
-  document.body.append(root.firstElementChild!);
   App = (await import("./map-page")).default;
   stage.current = null;
-  paint.done = false;
   reloadPage.mockClear();
   requests.length = 0;
   const waiting = new Map<string, ((response: Response) => void)[]>();
@@ -145,10 +125,7 @@ beforeEach(async () => {
       requests.push(url);
       const answer = answers.get(url);
       if (answer) return Promise.resolve(answer());
-      if (
-        ![SEARCH, TOKYO, OSAKA_FILE].includes(url) &&
-        !url.startsWith("/data/places-")
-      )
+      if (![SEARCH, TOKYO, OSAKA_FILE].includes(url))
         return Promise.resolve(new Response(null, { status: 404 }));
       return new Promise<Response>((resolve) =>
         waiting.set(url, [...(waiting.get(url) ?? []), resolve]),
@@ -173,38 +150,32 @@ beforeEach(async () => {
 });
 afterEach(() => {
   cleanup();
-  document.getElementById("root")?.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 const asked = (url: string) => requests.filter((item) => item === url).length;
-/** The map that moves, asked for by a wheel on the drawing before it. */
-function startMap() {
-  fireEvent.wheel(document.querySelector(".level-stage")!);
-}
 /** The page with its map engine read and every pin received. */
 async function openMap() {
   render(<App />);
-  startMap();
   await waitFor(() => expect(stage.current?.pinsLoaded).toBe(true));
+  act(() => stage.current!.onReady(fakeAdapter()));
 }
 const sheet = () => screen.getByRole("region", { name: "カードの詳細" });
 
-it("reads no file for the first view, then the map engine with every pin, and nothing more when it is ready", async () => {
+it("keeps the map and its choices hidden until the basemap and pins are ready", async () => {
   render(<App />);
-  expect(stage.current?.start).toBe(false);
-  expect(requests).toEqual([]);
-  startMap();
-  expect(stage.current?.start).toBe(true);
-  expect(stage.current?.pinsLoaded).toBe(false);
+  expect(screen.getByRole("status").textContent).toContain(
+    "地図を読み込んでいます",
+  );
+  expect(document.querySelector("#map")?.closest("[inert]")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "現在地" })).toBeNull();
+  expect(document.querySelector(".level-stage, .pref-stage")).toBeNull();
   await waitFor(() => expect(stage.current?.pinsLoaded).toBe(true));
-  expect(stage.current!.pins).toEqual(pins);
-  const shown = stage.current!.pins;
-  await act(async () => stage.current!.onReady(fakeAdapter()));
-  // Looking at the map reads no card's details and no search index.
   expect(requests).toEqual([PINS]);
-  expect(stage.current!.pins).toBe(shown);
+  await act(async () => stage.current!.onReady(fakeAdapter()));
+  expect(document.querySelector("#map")?.closest("[inert]")).toBeNull();
+  expect(screen.getByRole("button", { name: "現在地" })).toBeTruthy();
 });
 
 it("opens a pin with only its prefecture's details, loading text only when late", async () => {
@@ -251,9 +222,14 @@ it("opens a shared card URL on its places before the details, and its detail aft
   // The camera goes to the card's places from the first view.
   expect(stage.current!.selectedPins).toEqual([pins[0], pins[1]]);
   await send(TOKYO);
+  expect(screen.queryByRole("heading", { name: "千代田区" })).toBeNull();
+  act(() => stage.current!.onReady(fakeAdapter()));
   expect(
     await screen.findByRole("heading", { name: "千代田区", level: 2 }),
   ).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "千代田区" }),
+  );
   expect(location.search).toBe(`?card=${A}`);
   expect(requests).toHaveLength(2);
 });
@@ -477,7 +453,6 @@ it("reloads the page when the search index is of a generation no longer served",
 it("opens a search result's details when the pins could not be read", async () => {
   await send(PINS, null, 503);
   render(<App />);
-  startMap();
   const notice = await screen.findByRole("alert");
   // The search and the catalog do not read the pins.
   expect(notice.textContent).toContain("地図のピンを読み込めませんでした");
@@ -497,186 +472,4 @@ it("opens a search result's details when the pins could not be read", async () =
   // Without the pins, nothing is said about where the card is on the map.
   expect(sheet().textContent).not.toContain("地図は移動していません");
   expect(sheet().textContent).toContain("施設p3");
-});
-
-// The map engine is the mocked stage: it draws nothing and is ready only
-// when a test says so.
-const level = (name: RegExp) => screen.queryByRole("button", { name });
-
-it("lets a region and then a prefecture be chosen while the map engine has not started", async () => {
-  render(<App />);
-  // Counted from the HTML: no file is read for them.
-  fireEvent.click(screen.getByRole("button", { name: "関東 2枚" }));
-  expect(stage.current!.focus).toEqual({ area: "kanto", pref: null });
-  expect(
-    screen.getByRole("navigation", { name: "地図の移動" }).textContent,
-  ).toContain("関東");
-  // The region's prefectures are read ahead of a choice.
-  expect(requests).toContain(TOKYO_PLACES);
-  expect(requests).toContain("/data/places-14.json");
-  // The cards counted are the map's: two in Tokyo, one of them at two places.
-  fireEvent.click(await screen.findByRole("button", { name: "東京都 2枚" }));
-  expect(stage.current!.focus).toEqual({ area: "kanto", pref: "東京都" });
-  // Until its facilities have come, the region stays, the prefecture marked.
-  expect(
-    level(/^東京都/)!.getAttribute("aria-current"),
-    "the prefecture the drawing will open over",
-  ).toBe("true");
-  expect(screen.getByRole("status").textContent).toContain(
-    "東京都の施設を読み込んでいます",
-  );
-  // Its details are read ahead once its facilities have come.
-  await send(TOKYO_PLACES);
-  await waitFor(() => expect(asked(TOKYO)).toBe(1));
-  expect(requests).not.toContain(PINS);
-  expect(stage.current!.start).toBe(false);
-  // Back, as from the drawn map.
-  act(() => history.back());
-  await waitFor(() =>
-    expect(stage.current!.focus).toEqual({ area: "kanto", pref: null }),
-  );
-  expect(level(/^東京都/)!.hasAttribute("aria-current")).toBe(false);
-  act(() => history.back());
-  expect(await screen.findByRole("button", { name: "関東 2枚" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "近畿 1枚" })).toBeTruthy();
-});
-
-it("gives the choices over to the map once it is ready, at the level chosen", async () => {
-  render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "関東 2枚" }));
-  await act(async () => stage.current!.onReady(fakeAdapter()));
-  expect(stage.current!.focus).toEqual({ area: "kanto", pref: null });
-  expect(level(/^東京都/)).toBeNull();
-  expect(screen.queryByRole("group", { name: /都道府県を選ぶ/ })).toBeNull();
-});
-
-it("keeps the choices with a map that failed, and tells the way to the list", async () => {
-  render(<App />);
-  startMap();
-  const kanto = screen.getByRole("button", { name: "関東 2枚" });
-  kanto.focus();
-  act(() => stage.current!.onError("no WebGL"));
-  expect(document.activeElement).toBe(kanto);
-  expect(screen.getByRole("group", { name: "地方を選ぶ" })).toBeTruthy();
-  expect(screen.getByRole("alert").textContent).toContain("一覧");
-});
-
-it("offers a chosen region's prefectures alone, and keeps the keyboard among the choices", async () => {
-  render(<App />);
-  const kanto = screen.getByRole("button", { name: "関東 2枚" });
-  kanto.focus();
-  fireEvent.click(kanto);
-  const choices = screen.getByRole("group", { name: "関東の都道府県を選ぶ" });
-  // No prefecture of another region, on the screen or beyond its edge.
-  expect(
-    within(choices)
-      .getAllByRole("button")
-      .map((button) => button.getAttribute("aria-label")),
-  ).toEqual([
-    "茨城県 0枚",
-    "栃木県 0枚",
-    "群馬県 0枚",
-    "埼玉県 0枚",
-    "千葉県 0枚",
-    "東京都 2枚",
-    "神奈川県 0枚",
-  ]);
-  // The button pressed is gone: the next Tab starts from what replaced it.
-  expect(document.activeElement).toBe(choices);
-  // A prefecture pressed stays where it is, the keyboard on it.
-  const tokyo = within(choices).getByRole("button", { name: "東京都 2枚" });
-  tokyo.focus();
-  fireEvent.click(tokyo);
-  expect(document.activeElement).toBe(level(/^東京都/));
-  // The trail's way back loses its own button too.
-  const national = screen.getByRole("button", { name: "全国" });
-  national.focus();
-  fireEvent.click(national);
-  expect(document.activeElement).toBe(
-    screen.getByRole("group", { name: "地方を選ぶ" }),
-  );
-});
-
-it("hands the keyboard to the map with the choices, and leaves it when it is elsewhere", async () => {
-  render(<App />);
-  const kanto = screen.getByRole("button", { name: "関東 2枚" });
-  kanto.focus();
-  await act(async () => stage.current!.onReady(fakeAdapter()));
-  expect(document.activeElement).toBe(document.getElementById("map"));
-  cleanup();
-  render(<App />);
-  const search = screen.getByRole("button", { name: /検索/ });
-  search.focus();
-  await act(async () => stage.current!.onReady(fakeAdapter()));
-  expect(document.activeElement).toBe(search);
-});
-
-it("asks again at high priority for a prefecture read ahead at low priority, once it is chosen", async () => {
-  render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "関東 2枚" }));
-  const tokyo = () =>
-    vi
-      .mocked(fetch)
-      .mock.calls.filter(([url]) => url === TOKYO_PLACES)
-      .map(([, init]) => init);
-  expect(tokyo().map((init) => init?.priority)).toEqual(["low"]);
-  fireEvent.click(await screen.findByRole("button", { name: "東京都 2枚" }));
-  // The one chosen does not wait behind the region's other prefectures.
-  expect(tokyo().map((init) => init?.priority)).toEqual(["low", "high"]);
-  expect(tokyo()[0]?.signal?.aborted).toBe(true);
-  await send(TOKYO_PLACES);
-  await waitFor(() => expect(asked(TOKYO)).toBe(1));
-  expect(screen.queryByText(/読み込めませんでした/)).toBeNull();
-});
-
-it("reloads the page when a prefecture's facilities are of a generation no longer served", async () => {
-  render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "関東 2枚" }));
-  fireEvent.click(await screen.findByRole("button", { name: "東京都 2枚" }));
-  await send(TOKYO_PLACES, null, 404);
-  // Asking the same URL again cannot help, so no retry is offered.
-  const reload = await screen.findByRole("button", { name: "再読み込み" });
-  expect(screen.queryByRole("button", { name: "再試行" })).toBeNull();
-  const before = asked(TOKYO_PLACES);
-  fireEvent.click(reload);
-  expect(reloadPage).toHaveBeenCalledOnce();
-  expect(asked(TOKYO_PLACES)).toBe(before);
-});
-
-// The map engine on its own: read once painted, created after the quiet.
-async function quiet() {
-  // The map engine's code is read first; the quiet is counted after.
-  await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(2500));
-}
-async function choosePlaces(status: number) {
-  vi.useFakeTimers();
-  paint.done = true;
-  render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "関東 2枚" }));
-  fireEvent.click(screen.getByRole("button", { name: "東京都 2枚" }));
-  await send(TOKYO_PLACES, null, status);
-}
-
-it("does not start the map engine on its own over a prefecture whose facilities are gone", async () => {
-  await choosePlaces(404);
-  expect(stage.current!.start).toBe(false);
-  await quiet();
-  expect(stage.current!.start).toBe(false);
-  expect(requests).not.toContain(PINS);
-  expect(screen.getByRole("button", { name: "再読み込み" })).toBeTruthy();
-});
-
-it("starts the map engine at once when a prefecture's facilities could not be read", async () => {
-  await choosePlaces(503);
-  expect(stage.current!.start).toBe(true);
-});
-
-it("starts the map engine on its own again once a prefecture whose facilities are gone is left", async () => {
-  await choosePlaces(410);
-  await quiet();
-  expect(stage.current!.start).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "全国" }));
-  await quiet();
-  expect(stage.current!.start).toBe(true);
 });

@@ -1,4 +1,5 @@
 "use client";
+import { diagnosticsEnabled } from "../../shared/browser/explorer-metrics";
 import { useRef } from "react";
 import { transformBasemapStyle } from "./basemap-style";
 import { Map, MapControls } from "../../components/ui/map";
@@ -9,7 +10,6 @@ import type { MapFocus } from "./map-levels";
 import { levelCamera, mapFrame, type MapSurround } from "./map-layout";
 import { MapBoundary, useMapFailure } from "./map-boundary";
 import { MapLayers } from "./map-layers";
-import type { StageView } from "./stage-camera";
 export type CardMapProps = {
   /** Until then the map loads its style and draws no pins. */
   pinsLoaded: boolean;
@@ -25,11 +25,6 @@ export type CardMapProps = {
   onWarning?(message: string): void;
   /** The page around the map, which measures the panels laid over it. */
   surround: MapSurround;
-  /**
-   * The view of the drawing the map replaces (`pref-stage.tsx`): the map
-   * opens at it, and a facility chosen there stays where it is drawn.
-   */
-  stageView?: StageView | null | undefined;
 };
 /**
  * The basemap the build names: the fixture's own style, or the provider's.
@@ -59,15 +54,14 @@ export default function CardMap(props: CardMapProps) {
   // the level a reload restores, measured as the first ready fit measures it,
   // and fitted to the pins when they have already arrived.
   const createOptions = (container: HTMLElement) => {
+    if (diagnosticsEnabled()) performance.mark("map-create");
     const { bounds, ...fitBoundsOptions } = levelCamera(
       mapFrame(container, props.surround),
       props.focus,
       props.countPinsSource,
     );
     opening.current = { focus: props.focus, bounds };
-    return props.stageView
-      ? { center: props.stageView.center, zoom: props.stageView.zoom }
-      : { bounds, fitBoundsOptions };
+    return { bounds, fitBoundsOptions };
   };
   const failure = useMapFailure(props);
   if (failure.failed) return null;

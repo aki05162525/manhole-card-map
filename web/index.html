@@ -79,14 +79,14 @@
     </script>
   </head>
   <body>
-    <div id="root" data-about-summary data-map-summary></div>
-    <noscript>
-      <p>
-        この地図を使うには JavaScript を有効にしてください。<a href="/cards"
-          >カードの一覧</a
-        >からも探せます。
+    <div id="root" data-about-summary>
+      <p class="map-loading" role="status">
+        <span
+          >地図を開けない場合は<a href="/cards">カード一覧</a
+          >から探せます。</span
+        >
       </p>
-    </noscript>
-    <script type="module" src="/src/main.ts"></script>
+    </div>
+    <script type="module" blocking="render" src="/src/main.ts"></script>
   </body>
 </html>
