@@ -418,6 +418,11 @@ test("enforces the quota across concurrent requests", async () => {
 // The deployed Worker and real registry run inside workerd here; the
 // alias/exclusion cases above use the Vitest registry fixture.
 test("serves records through the bundled Worker with local D1", async () => {
+  // The bundled Worker reads the real clock, not the test's fixed `now`.
+  await env
+    .DB!.prepare("UPDATE sessions SET created_at = ?1, expires_at = ?2")
+    .bind(Date.now(), Date.now() + 86400000 * 30)
+    .run();
   const headers = {
     Origin: (await running.worker.getEnv()).ALLOWED_ORIGIN,
     "Content-Type": "application/json",
