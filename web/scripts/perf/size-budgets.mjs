@@ -4,10 +4,13 @@
 // they catch growth anywhere. "map entry CSS" sums only the stylesheets that
 // index.html links, so growth on map startup shows up on its own.
 export const budgets = [
+  // MapLibre 6.22: 124,814 bytes, plus 2%. 6.22 moved about 5KB of code from
+  // the worker into the main chunk below (129,765 and 245,147 on 6.19), so
+  // the two budgets move together and their sum stays where it was.
   {
     name: "module worker",
     pattern: /\/assets\/maplibre-gl-worker-.*\.m?js$/,
-    limit: 130_000,
+    limit: 127_300,
   },
   // 552,584 bytes, plus 2%. 524,487 without accounts, which the budget was
   // counted from before (522,816 plus 2%): their code is the rest, about
@@ -16,10 +19,11 @@ export const budgets = [
   // invite 1.2KB each); in the map's own chunks (main, map-screen,
   // map-resources, site-menu, card-map) about 1.3KB.
   { name: "all JavaScript", pattern: /\/assets\/.*\.m?js$/, limit: 563_000 },
+  // MapLibre 6.22: 250,666 bytes, plus 2% (see the module worker above).
   {
     name: "MapLibre",
     pattern: /\/assets\/maplibre-gl-(?!worker-).*\.m?js$/,
-    limit: 250_000,
+    limit: 255_700,
   },
   // 34,621 bytes, plus 2%. 32,729 without accounts (32,347 plus 2% before):
   // the record editor's records.css (1.7KB), and the shared controls
