@@ -68,12 +68,10 @@ export function InviteSection({
                       title: "マンホール手帳のフレンド招待",
                     });
                   } catch (error) {
-                    if (
-                      !(
-                        error instanceof DOMException &&
-                        error.name === "AbortError"
-                      )
-                    )
+                    if (!(
+                      error instanceof DOMException &&
+                      error.name === "AbortError"
+                    ))
                       throw error;
                   }
                 });

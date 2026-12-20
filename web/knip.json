@@ -1,14 +1,6 @@
 {
   "$schema": "./node_modules/knip/schema.json",
   "entry": [
-    "index.html",
-    "cards.html",
-    "about.html",
-    "404.html",
-    "account.html",
-    "terms.html",
-    "friends.html",
-    "friends/invite.html",
     "src/shared/ui/document-transitions.css",
     "scripts/**/*.mjs",
     "src/pages/card/static-pages.tsx",
