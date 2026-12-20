@@ -22,5 +22,9 @@
     "src/components/ui/map.tsx": ["exports", "types"],
     "src/lib/utils.ts": ["exports", "types"]
   },
-  "ignoreDependencies": ["@fontsource-variable/noto-sans-jp", "tsrs"]
+  "ignoreDependencies": [
+    "@fontsource-variable/noto-sans-jp",
+    "lefthook",
+    "tsrs"
+  ]
 }
