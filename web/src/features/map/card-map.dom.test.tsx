@@ -915,6 +915,7 @@ test("basemap requests send the site's origin under the page's no-referrer", () 
   expect(
     context.options.transformRequest?.(
       "https://tiles.basemaps.cartocdn.com/vectortiles/1/2/3.mvt",
+      "Tile",
     ),
   ).toEqual({
     url: "https://tiles.basemaps.cartocdn.com/vectortiles/1/2/3.mvt",
